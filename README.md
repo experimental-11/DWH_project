@@ -14,7 +14,7 @@ An automated data engineering pipeline built with **Apache Airflow**, **PostgreS
 
 | Layer | Where | What it does |
 |---|---|---|
-| Oversampling | `include/generator.py`, DAG `01_generate_source_data` | Adds one new month of data to every source file and drops a delta file into the landing zone. Retry-safe: a retried task finishes the same batch (plan files in `data/source/.pending/`) instead of adding the month twice |
+| Oversampling | `include/generator.py`, DAG `01_generate_source_data` | Adds one new month of data to each of the 6 batch files (01-06) and drops a delta file into the landing zone. Retry-safe: a retried task finishes the same batch (plan files in `data/source/.pending/`) instead of adding the month twice |
 | Ingestion (batch) | `include/ingestion.py`, DAG `02_sdi_pipeline` | A sensor watches `data/incoming/`; every file is copied into `staging.<table>` and logged in `audit.batch_load_log` |
 | Ingestion (stream) | `include/streaming.py`, DAG `03_iot_stream_ingestion` | IoT readings are replayed in micro-batches; throughput, latency and malformed counts go to `audit.stream_metrics` |
 | Storage / staging | schema `staging` | Raw, append-only copy of every file, with lineage columns (`_ingest_id`, `_batch_id`, `_source_file`) |
@@ -140,7 +140,7 @@ When the load is finished you can pause the DAGs again. Without new files they o
 ## Step 4: Refresh #1
 
 1. Make sure `02_sdi_pipeline` and `03_iot_stream_ingestion` are un-paused.
-2. Airflow → `01_generate_source_data` → ▶ **Trigger DAG**. It creates one new month (e.g. 2026-01) of data for all 7 files.
+2. Airflow → `01_generate_source_data` → ▶ **Trigger DAG**. It creates one new month (e.g. 2026-01) of data for the 6 batch files (01-06). The IoT file (07) is streaming data and will get its own streaming generator in DAG 03 in the streaming phase.
 3. Within 5 minutes `02_sdi_pipeline` detects the new files and runs again (or press ▶ on it yourself).
 4. Re-run the check query from Step 3. Row counts go up and `max(sale_date)` moves into the new month.
 
@@ -181,9 +181,18 @@ Open http://localhost:3000 → Dashboards → folder **Pharma DWH - Phase 1**. T
 | 2 · Streaming Ingestion (IoT) | throughput (events/s), end-to-end latency, malformed records |
 | 3 · Storage & Staging | row counts, storage per source domain, date coverage |
 | 4 · Transformation & Dimensional Modeling | step durations, rows per dim/fact, validation rejects, SCD2 history |
-| 5 · Analytical Query Layer | queries executed, query error rate, average execution time per dashboard widget (raw star join vs materialized view), and the Q1–Q3 business queries with dropdowns |
+| 5 · Analytical Query Layer | queries executed, daily active query count, query error rate, average execution time per dashboard widget (raw star join vs materialized view) and per BI panel, and the Q1–Q3 business queries with dropdowns |
 
 Dashboards 1–4 auto-refresh every 10 s. Dashboard 5 has no auto-refresh, so each business query is counted only when someone actually runs it.
+
+**BI dashboards (Milestone 2)** are in the folder **Pharma BI - Phase 1 SDI** (from `grafana/provisioning/dashboards/bi/`):
+
+| Dashboard | Shows |
+|---|---|
+| BI 1 · Sales Performance | filters: channel, state, disease category. KPI cards (net revenue, gross margin %, packs sold, average selling price), monthly revenue and margin trends, channel split, revenue by state, top 10 medicines by revenue, gross profit by disease category, margin by channel (full price vs discounted), seasonality, promotions table |
+| BI 2 · Demand & Supply Risk | KPI cards (hospital demand, requested ÷ forecast, forecast accuracy, forecast error WAPE, unfulfilled packs, cold-chain slow movers), forecast vs requested vs actual trend, selected-medicine trend, monthly packs of each cold-chain medicine, unfulfilled packs by hospital, stockout days by class, top 10 fast / slow movers, hospital scorecard (with WAPE and 12-month unfulfilled change), velocity list, price history |
+
+Each KPI card shows the last 12 months of data in large print, with the change vs the 12 months before and whether its target is met underneath. Grafana uses the light (white) theme (`GF_USERS_DEFAULT_THEME=light` in `docker-compose.yml`). The BI panels read the summary tables `dwh.mv_sales_detail_monthly`, `mv_hospital_service_monthly` and `mv_medicine_monthly` (refreshed after every load), reload every minute, and log every fetch to `audit.query_log` (variant `bi_dashboard`).
 
 For free-form SQL use Grafana **Explore** (left menu) → data source *PharmaDWH* → *Code*.
 

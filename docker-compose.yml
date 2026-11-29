@@ -39,6 +39,7 @@ services:
         airflow db migrate > /dev/null
         airflow users create --username admin --password "$$AIRFLOW_ADMIN_PASSWORD" --role Admin           --firstname Admin --lastname User --email admin@example.com > /dev/null 2>&1 || true
         airflow users reset-password --username admin --password "$$AIRFLOW_ADMIN_PASSWORD" > /dev/null
+        rm -f /opt/airflow/airflow-webserver.pid   # left behind if Docker stopped abruptly; blocks the web UI
         exec airflow standalone
     user: "${AIRFLOW_UID:-50000}:0"
     depends_on:
@@ -76,6 +77,7 @@ services:
     environment:
       GF_SECURITY_ADMIN_USER: ${GF_ADMIN_USER:-admin}
       GF_SECURITY_ADMIN_PASSWORD: ${GF_ADMIN_PASSWORD:?set GF_ADMIN_PASSWORD in .env}
+      GF_USERS_DEFAULT_THEME: light   # white background for all dashboards
       # read by grafana/provisioning/datasources/postgres.yml
       DWH_USER: ${POSTGRES_USER:-dwh}
       DWH_PASSWORD: ${POSTGRES_PASSWORD}

@@ -1,0 +1,1527 @@
+{
+  "uid": "pharma-bi-sales",
+  "title": "BI 1 · Sales Performance: What We Sell and What We Earn",
+  "tags": [
+    "phase1",
+    "pharma",
+    "bi",
+    "sdi"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": true,
+  "graphTooltip": 1,
+  "refresh": "1m",
+  "time": {
+    "from": "2023-01-01T00:00:00.000Z",
+    "to": "now"
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "channel",
+        "label": "Channel",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "pharma_dwh"
+        },
+        "query": "SELECT channel_name FROM dwh.dim_channel ORDER BY 1",
+        "definition": "SELECT channel_name FROM dwh.dim_channel ORDER BY 1",
+        "refresh": 1,
+        "sort": 0,
+        "multi": true,
+        "includeAll": true,
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "hide": 0
+      },
+      {
+        "name": "state",
+        "label": "State",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "pharma_dwh"
+        },
+        "query": "SELECT DISTINCT state FROM dwh.mv_sales_detail_monthly ORDER BY 1",
+        "definition": "SELECT DISTINCT state FROM dwh.mv_sales_detail_monthly ORDER BY 1",
+        "refresh": 1,
+        "sort": 0,
+        "multi": true,
+        "includeAll": true,
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "hide": 0
+      },
+      {
+        "name": "disease",
+        "label": "Disease category",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "pharma_dwh"
+        },
+        "query": "SELECT DISTINCT disease_category FROM dwh.mv_sales_detail_monthly ORDER BY 1",
+        "definition": "SELECT DISTINCT disease_category FROM dwh.mv_sales_detail_monthly ORDER BY 1",
+        "refresh": 1,
+        "sort": 0,
+        "multi": true,
+        "includeAll": true,
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "hide": 0
+      }
+    ]
+  },
+  "timepicker": {
+    "refresh_intervals": [
+      "5s",
+      "10s",
+      "30s",
+      "1m",
+      "5m"
+    ]
+  },
+  "panels": [
+    {
+      "type": "text",
+      "title": "",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 2
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "**Sales performance.** How much do we sell, are we growing, and what do we really earn? KPI cards compare the **last 12 months** with the 12 months before and show whether the target is met; the charts follow the time range at the top right. Filters at the top: channel, state and disease category."
+      },
+      "id": 1
+    },
+    {
+      "type": "row",
+      "title": "1 · Sales KPIs (last 12 months vs the 12 months before)",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "x": 0,
+        "y": 2,
+        "w": 24,
+        "h": 1
+      },
+      "id": 2
+    },
+    {
+      "type": "stat",
+      "title": "Net revenue",
+      "description": "Net sales after discounts. Target: no decline against the previous 12 months",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "pharma_dwh"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 3,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pharma_dwh"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH r AS MATERIALIZED (\nWITH b AS (SELECT max(month_start) AS last FROM dwh.mv_sales_detail_monthly),\nc AS (SELECT sum(net_revenue) AS v FROM dwh.mv_sales_detail_monthly, b WHERE channel_name IN ($channel) AND state IN ($state) AND disease_category IN ($disease) AND month_start > b.last - interval '12 months'),\np AS (SELECT sum(net_revenue) AS v FROM dwh.mv_sales_detail_monthly, b WHERE channel_name IN ($channel) AND state IN ($state) AND disease_category IN ($disease) AND month_start > b.last - interval '24 months' AND month_start <= b.last - interval '12 months')\nSELECT to_char(c.v, 'FM\"$\"999,999,999,990') AS \"last 12 months\",\n       CASE WHEN p.v IS NULL OR p.v = 0 THEN 'no earlier data'\n            WHEN c.v = p.v THEN '= no change'\n            WHEN c.v > p.v THEN '▲ ' || to_char(abs(100 * (c.v / p.v - 1)), 'FM9990.0') || '%' ELSE '▼ ' || to_char(abs(100 * (c.v / p.v - 1)), 'FM9990.0') || '%' END AS \"vs previous 12 months\",\n       CASE WHEN c.v >= p.v THEN '✔ met: no decline' ELSE '✖ missed: no decline' END AS \"target\"\nFROM c, p\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Net revenue', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#1f4e78"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^last 12 months$/",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "wideLayout": true,
+        "text": {
+          "valueSize": 40
+        }
+      },
+      "id": 3
+    },
+    {
+      "type": "stat",
+      "title": "",
+      "description": "Net sales after discounts. Target: no decline against the previous 12 months",
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Dashboard --"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 7,
+        "w": 6,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "datasource",
+            "uid": "-- Dashboard --"
+          },
+          "panelId": 3
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#6e7681"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "vs previous 12 months"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^▲.*",
+                      "result": {
+                        "color": "#0ca30c",
+                        "index": 0
+                      }
+                    }
+                  },
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^▼.*",
+                      "result": {
+                        "color": "#e66767",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "target"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^✔.*",
+                      "result": {
+                        "color": "#0ca30c",
+                        "index": 0
+                      }
+                    }
+                  },
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^✖.*",
+                      "result": {
+                        "color": "#e66767",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^(vs previous 12 months|target)$/",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "center",
+        "wideLayout": true,
+        "text": {
+          "titleSize": 11,
+          "valueSize": 15
+        }
+      },
+      "transparent": true,
+      "id": 4
+    },
+    {
+      "type": "stat",
+      "title": "Gross margin %",
+      "description": "gross margin / net revenue x 100, from the totals (not an average of percentages). Target: at least 23.4%, the 3-year average",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "pharma_dwh"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 3,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pharma_dwh"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH r AS MATERIALIZED (\nWITH b AS (SELECT max(month_start) AS last FROM dwh.mv_sales_detail_monthly),\nc AS (SELECT round(100 * sum(gross_margin) / NULLIF(sum(net_revenue), 0), 2) AS v FROM dwh.mv_sales_detail_monthly, b WHERE channel_name IN ($channel) AND state IN ($state) AND disease_category IN ($disease) AND month_start > b.last - interval '12 months'),\np AS (SELECT round(100 * sum(gross_margin) / NULLIF(sum(net_revenue), 0), 2) AS v FROM dwh.mv_sales_detail_monthly, b WHERE channel_name IN ($channel) AND state IN ($state) AND disease_category IN ($disease) AND month_start > b.last - interval '24 months' AND month_start <= b.last - interval '12 months')\nSELECT to_char(c.v, 'FM990.0\"%\"') AS \"last 12 months\",\n       CASE WHEN p.v IS NULL OR p.v = 0 THEN 'no earlier data'\n            WHEN c.v = p.v THEN '= no change'\n            WHEN c.v > p.v THEN '▲ ' || to_char(abs(c.v - p.v), 'FM990.0') || ' pts' ELSE '▼ ' || to_char(abs(c.v - p.v), 'FM990.0') || ' pts' END AS \"vs previous 12 months\",\n       CASE WHEN c.v >= 23.4 THEN '✔ met: ≥ 23.4%' ELSE '✖ missed: ≥ 23.4%' END AS \"target\"\nFROM c, p\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Gross margin %', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#1f4e78"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^last 12 months$/",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "wideLayout": true,
+        "text": {
+          "valueSize": 40
+        }
+      },
+      "id": 5
+    },
+    {
+      "type": "stat",
+      "title": "",
+      "description": "gross margin / net revenue x 100, from the totals (not an average of percentages). Target: at least 23.4%, the 3-year average",
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Dashboard --"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 7,
+        "w": 6,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "datasource",
+            "uid": "-- Dashboard --"
+          },
+          "panelId": 5
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#6e7681"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "vs previous 12 months"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^▲.*",
+                      "result": {
+                        "color": "#0ca30c",
+                        "index": 0
+                      }
+                    }
+                  },
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^▼.*",
+                      "result": {
+                        "color": "#e66767",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "target"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^✔.*",
+                      "result": {
+                        "color": "#0ca30c",
+                        "index": 0
+                      }
+                    }
+                  },
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^✖.*",
+                      "result": {
+                        "color": "#e66767",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^(vs previous 12 months|target)$/",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "center",
+        "wideLayout": true,
+        "text": {
+          "titleSize": 11,
+          "valueSize": 15
+        }
+      },
+      "transparent": true,
+      "id": 6
+    },
+    {
+      "type": "stat",
+      "title": "Packs sold",
+      "description": "Units sold. Target: no decline against the previous 12 months",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "pharma_dwh"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 3,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pharma_dwh"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH r AS MATERIALIZED (\nWITH b AS (SELECT max(month_start) AS last FROM dwh.mv_sales_detail_monthly),\nc AS (SELECT sum(units_sold) AS v FROM dwh.mv_sales_detail_monthly, b WHERE channel_name IN ($channel) AND state IN ($state) AND disease_category IN ($disease) AND month_start > b.last - interval '12 months'),\np AS (SELECT sum(units_sold) AS v FROM dwh.mv_sales_detail_monthly, b WHERE channel_name IN ($channel) AND state IN ($state) AND disease_category IN ($disease) AND month_start > b.last - interval '24 months' AND month_start <= b.last - interval '12 months')\nSELECT to_char(c.v, 'FM999,999,990') AS \"last 12 months\",\n       CASE WHEN p.v IS NULL OR p.v = 0 THEN 'no earlier data'\n            WHEN c.v = p.v THEN '= no change'\n            WHEN c.v > p.v THEN '▲ ' || to_char(abs(100 * (c.v / p.v - 1)), 'FM9990.0') || '%' ELSE '▼ ' || to_char(abs(100 * (c.v / p.v - 1)), 'FM9990.0') || '%' END AS \"vs previous 12 months\",\n       CASE WHEN c.v >= p.v THEN '✔ met: no decline' ELSE '✖ missed: no decline' END AS \"target\"\nFROM c, p\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Packs sold', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#1f4e78"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^last 12 months$/",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "wideLayout": true,
+        "text": {
+          "valueSize": 40
+        }
+      },
+      "id": 7
+    },
+    {
+      "type": "stat",
+      "title": "",
+      "description": "Units sold. Target: no decline against the previous 12 months",
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Dashboard --"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 7,
+        "w": 6,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "datasource",
+            "uid": "-- Dashboard --"
+          },
+          "panelId": 7
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#6e7681"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "vs previous 12 months"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^▲.*",
+                      "result": {
+                        "color": "#0ca30c",
+                        "index": 0
+                      }
+                    }
+                  },
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^▼.*",
+                      "result": {
+                        "color": "#e66767",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "target"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^✔.*",
+                      "result": {
+                        "color": "#0ca30c",
+                        "index": 0
+                      }
+                    }
+                  },
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^✖.*",
+                      "result": {
+                        "color": "#e66767",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^(vs previous 12 months|target)$/",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "center",
+        "wideLayout": true,
+        "text": {
+          "titleSize": 11,
+          "valueSize": 15
+        }
+      },
+      "transparent": true,
+      "id": 8
+    },
+    {
+      "type": "stat",
+      "title": "Average selling price (per pack)",
+      "description": "net revenue / packs sold. Together with packs sold it shows whether revenue moved because of volume or price. No target: a higher price is not automatically good, because it can cost volume",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "pharma_dwh"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 3,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pharma_dwh"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH r AS MATERIALIZED (\nWITH b AS (SELECT max(month_start) AS last FROM dwh.mv_sales_detail_monthly),\nc AS (SELECT round(sum(net_revenue) / NULLIF(sum(units_sold), 0), 4) AS v FROM dwh.mv_sales_detail_monthly, b WHERE channel_name IN ($channel) AND state IN ($state) AND disease_category IN ($disease) AND month_start > b.last - interval '12 months'),\np AS (SELECT round(sum(net_revenue) / NULLIF(sum(units_sold), 0), 4) AS v FROM dwh.mv_sales_detail_monthly, b WHERE channel_name IN ($channel) AND state IN ($state) AND disease_category IN ($disease) AND month_start > b.last - interval '24 months' AND month_start <= b.last - interval '12 months')\nSELECT to_char(c.v, 'FM\"$\"990.00') AS \"last 12 months\",\n       CASE WHEN p.v IS NULL OR p.v = 0 THEN 'no earlier data'\n            WHEN c.v = p.v THEN '= no change'\n            WHEN c.v > p.v THEN '▲ ' || to_char(abs(100 * (c.v / p.v - 1)), 'FM9990.0') || '%' ELSE '▼ ' || to_char(abs(100 * (c.v / p.v - 1)), 'FM9990.0') || '%' END AS \"vs previous 12 months\",\n       'no target (tracked for direction)' AS \"target\"\nFROM c, p\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Average selling price (per pack)', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#1f4e78"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^last 12 months$/",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "wideLayout": true,
+        "text": {
+          "valueSize": 40
+        }
+      },
+      "id": 9
+    },
+    {
+      "type": "stat",
+      "title": "",
+      "description": "net revenue / packs sold. Together with packs sold it shows whether revenue moved because of volume or price. No target: a higher price is not automatically good, because it can cost volume",
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Dashboard --"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 7,
+        "w": 6,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "datasource",
+            "uid": "-- Dashboard --"
+          },
+          "panelId": 9
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#6e7681"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "vs previous 12 months"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": []
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "target"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^✔.*",
+                      "result": {
+                        "color": "#0ca30c",
+                        "index": 0
+                      }
+                    }
+                  },
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^✖.*",
+                      "result": {
+                        "color": "#e66767",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^(vs previous 12 months|target)$/",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "center",
+        "wideLayout": true,
+        "text": {
+          "titleSize": 11,
+          "valueSize": 15
+        }
+      },
+      "transparent": true,
+      "id": 10
+    },
+    {
+      "type": "row",
+      "title": "2 · Trends",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "x": 0,
+        "y": 10,
+        "w": 24,
+        "h": 1
+      },
+      "id": 11
+    },
+    {
+      "type": "timeseries",
+      "title": "Monthly net revenue by channel",
+      "description": "Net revenue per month for each sales channel",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "pharma_dwh"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 11,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pharma_dwh"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "WITH r AS MATERIALIZED (\nSELECT month_start::timestamp AS time, channel_name AS metric, sum(net_revenue) AS value\nFROM dwh.mv_sales_detail_monthly WHERE channel_name IN ($channel) AND state IN ($state) AND disease_category IN ($disease) AND $__timeFilter(month_start) GROUP BY 1, 2 ORDER BY 1\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Monthly net revenue by channel', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "pointSize": 8,
+            "showPoints": "auto",
+            "spanNulls": true,
+            "axisSoftMin": 0,
+            "lineInterpolation": "linear"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 12
+    },
+    {
+      "type": "timeseries",
+      "title": "Monthly gross margin %: full price vs discounted",
+      "description": "Margin % per month for full-price and discounted sales, each calculated from its total revenue and cost. The gap is the cost of discounting",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "pharma_dwh"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 11,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pharma_dwh"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "WITH r AS MATERIALIZED (\nSELECT month_start::timestamp AS time, discount_flag AS metric,\n       round(100 * sum(gross_margin) / NULLIF(sum(net_revenue), 0), 2) AS value\nFROM dwh.mv_sales_detail_monthly WHERE channel_name IN ($channel) AND state IN ($state) AND disease_category IN ($disease) AND $__timeFilter(month_start) GROUP BY 1, 2 ORDER BY 1\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Monthly gross margin %: full price vs discounted', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "pointSize": 8,
+            "showPoints": "auto",
+            "spanNulls": true,
+            "axisSoftMin": 0,
+            "lineInterpolation": "linear"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 13
+    },
+    {
+      "type": "row",
+      "title": "3 · Where revenue comes from",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "x": 0,
+        "y": 20,
+        "w": 24,
+        "h": 1
+      },
+      "id": 14
+    },
+    {
+      "type": "piechart",
+      "title": "Revenue split by channel",
+      "description": "Share of net revenue per channel",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "pharma_dwh"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 21,
+        "w": 6,
+        "h": 11
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pharma_dwh"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH r AS MATERIALIZED (\nSELECT channel_name AS channel, sum(net_revenue) AS \"net revenue\" FROM dwh.mv_sales_detail_monthly WHERE channel_name IN ($channel) AND state IN ($state) AND disease_category IN ($disease) AND $__timeFilter(month_start) GROUP BY 1 ORDER BY 2 DESC\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Revenue split by channel', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD",
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Retail Pharmacy"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#3987e5"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Hospital Pharmacy"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#d95926"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "E-commerce"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#199e70"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": true
+        },
+        "pieType": "donut",
+        "displayLabels": [
+          "name",
+          "percent"
+        ],
+        "legend": {
+          "showLegend": true,
+          "displayMode": "table",
+          "placement": "right",
+          "values": [
+            "value",
+            "percent"
+          ]
+        },
+        "tooltip": {
+          "mode": "single"
+        }
+      },
+      "id": 15
+    },
+    {
+      "type": "barchart",
+      "title": "Net revenue by state",
+      "description": "Where the sales come from (pharmacy location)",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "pharma_dwh"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 21,
+        "w": 9,
+        "h": 11
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pharma_dwh"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH r AS MATERIALIZED (\nSELECT state, sum(net_revenue) AS \"net revenue\" FROM dwh.mv_sales_detail_monthly WHERE channel_name IN ($channel) AND state IN ($state) AND disease_category IN ($disease) AND $__timeFilter(month_start) GROUP BY state ORDER BY 2 DESC\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Net revenue by state', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#3987e5"
+          },
+          "custom": {
+            "fillOpacity": 85,
+            "lineWidth": 0,
+            "gradientMode": "none",
+            "axisGridShow": true,
+            "axisSoftMin": 0
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "xField": "state",
+        "showValue": "auto",
+        "stacking": "none",
+        "groupWidth": 0.7,
+        "barWidth": 0.85,
+        "barRadius": 0.1,
+        "legend": {
+          "showLegend": false,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "xTickLabelRotation": 0,
+        "xTickLabelSpacing": 0
+      },
+      "id": 16
+    },
+    {
+      "type": "barchart",
+      "title": "Top 10 medicines by revenue",
+      "description": "The products that bring in the most money (expensive medicines can be here even when they sell few packs)",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "pharma_dwh"
+      },
+      "gridPos": {
+        "x": 15,
+        "y": 21,
+        "w": 9,
+        "h": 11
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pharma_dwh"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH r AS MATERIALIZED (\nSELECT m.medicine_name AS medicine, sum(s.net_revenue) AS \"net revenue\"\nFROM dwh.mv_sales_detail_monthly s JOIN dwh.dim_medicine m ON m.medicine_id = s.medicine_id AND m.is_current\nWHERE s.channel_name IN ($channel) AND s.state IN ($state) AND s.disease_category IN ($disease)\n  AND $__timeFilter(s.month_start) GROUP BY 1 ORDER BY 2 DESC LIMIT 10\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Top 10 medicines by revenue', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#199e70"
+          },
+          "custom": {
+            "fillOpacity": 85,
+            "lineWidth": 0,
+            "gradientMode": "none",
+            "axisGridShow": true,
+            "axisSoftMin": 0
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "xField": "medicine",
+        "showValue": "auto",
+        "stacking": "none",
+        "groupWidth": 0.7,
+        "barWidth": 0.85,
+        "barRadius": 0.1,
+        "legend": {
+          "showLegend": false,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "xTickLabelRotation": 0,
+        "xTickLabelSpacing": 0
+      },
+      "id": 17
+    },
+    {
+      "type": "row",
+      "title": "4 · Profitability",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "x": 0,
+        "y": 32,
+        "w": 24,
+        "h": 1
+      },
+      "id": 18
+    },
+    {
+      "type": "barchart",
+      "title": "Gross profit by disease category",
+      "description": "Gross profit (revenue minus cost) per disease area: where the profit comes from",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "pharma_dwh"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 33,
+        "w": 12,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pharma_dwh"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH r AS MATERIALIZED (\nSELECT disease_category AS \"disease category\", sum(gross_margin) AS \"gross profit\"\nFROM dwh.mv_sales_detail_monthly WHERE channel_name IN ($channel) AND state IN ($state) AND disease_category IN ($disease) AND $__timeFilter(month_start) GROUP BY 1 ORDER BY 2 DESC\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Gross profit by disease category', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#199e70"
+          },
+          "custom": {
+            "fillOpacity": 85,
+            "lineWidth": 0,
+            "gradientMode": "none",
+            "axisGridShow": true,
+            "axisSoftMin": 0
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "xField": "disease category",
+        "showValue": "auto",
+        "stacking": "none",
+        "groupWidth": 0.7,
+        "barWidth": 0.85,
+        "barRadius": 0.1,
+        "legend": {
+          "showLegend": false,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "xTickLabelRotation": 0,
+        "xTickLabelSpacing": 0
+      },
+      "id": 19
+    },
+    {
+      "type": "barchart",
+      "title": "Gross margin % by channel: full price vs discounted",
+      "description": "Margin of each channel, split into full-price and discounted sales: shows whether the channel or the discount changes margin",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "pharma_dwh"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 33,
+        "w": 12,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pharma_dwh"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH r AS MATERIALIZED (\nSELECT channel_name AS channel,\n       round(100 * sum(gross_margin) FILTER (WHERE discount_flag = 'Full price')\n             / NULLIF(sum(net_revenue) FILTER (WHERE discount_flag = 'Full price'), 0), 1) AS \"full price\",\n       round(100 * sum(gross_margin) FILTER (WHERE discount_flag = 'Discounted')\n             / NULLIF(sum(net_revenue) FILTER (WHERE discount_flag = 'Discounted'), 0), 1) AS \"discounted\"\nFROM dwh.mv_sales_detail_monthly WHERE channel_name IN ($channel) AND state IN ($state) AND disease_category IN ($disease) AND $__timeFilter(month_start) GROUP BY 1 ORDER BY 1\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Gross margin % by channel: full price vs discounted', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#3987e5"
+          },
+          "custom": {
+            "fillOpacity": 85,
+            "lineWidth": 0,
+            "gradientMode": "none",
+            "axisGridShow": true,
+            "axisSoftMin": 0
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "full price"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#199e70"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "discounted"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#d95926"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "orientation": "vertical",
+        "xField": "channel",
+        "showValue": "auto",
+        "stacking": "none",
+        "groupWidth": 0.7,
+        "barWidth": 0.85,
+        "barRadius": 0.1,
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "xTickLabelRotation": 0,
+        "xTickLabelSpacing": 0
+      },
+      "id": 20
+    },
+    {
+      "type": "row",
+      "title": "5 · Seasonality",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "x": 0,
+        "y": 43,
+        "w": 24,
+        "h": 1
+      },
+      "id": 21
+    },
+    {
+      "type": "barchart",
+      "title": "Seasonality: average net revenue by calendar month",
+      "description": "Average revenue of each calendar month across the years in range (all Januaries, all Februaries, ...): the months to prepare for. Note: the source file dates 110,749 sales (22%) exactly on 1 Jan 2024 / 1 Jan 2025, which inflates January",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "pharma_dwh"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 44,
+        "w": 24,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pharma_dwh"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH r AS MATERIALIZED (\nSELECT to_char(month_start, 'Mon') AS month, round(avg(rev), 0) AS \"avg net revenue\"\nFROM (SELECT month_start, sum(net_revenue) AS rev FROM dwh.mv_sales_detail_monthly WHERE channel_name IN ($channel) AND state IN ($state) AND disease_category IN ($disease) AND $__timeFilter(month_start) GROUP BY 1) x\nGROUP BY to_char(month_start, 'Mon'), extract(month FROM month_start) ORDER BY extract(month FROM month_start)\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Seasonality: average net revenue by calendar month', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#c98500"
+          },
+          "custom": {
+            "fillOpacity": 85,
+            "lineWidth": 0,
+            "gradientMode": "none",
+            "axisGridShow": true,
+            "axisSoftMin": 0
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "vertical",
+        "xField": "month",
+        "showValue": "auto",
+        "stacking": "none",
+        "groupWidth": 0.7,
+        "barWidth": 0.85,
+        "barRadius": 0.1,
+        "legend": {
+          "showLegend": false,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "xTickLabelRotation": 0,
+        "xTickLabelSpacing": 0
+      },
+      "id": 22
+    },
+    {
+      "type": "row",
+      "title": "Details: promotions (click to open)",
+      "collapsed": true,
+      "panels": [
+        {
+          "type": "table",
+          "title": "Promotions: what each code costs",
+          "description": "Sales, revenue, discount and margin per promotion code",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pharma_dwh"
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 54,
+            "w": 24,
+            "h": 8
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "grafana-postgresql-datasource",
+                "uid": "pharma_dwh"
+              },
+              "editorMode": "code",
+              "rawQuery": true,
+              "format": "table",
+              "rawSql": "WITH r AS MATERIALIZED (\nSELECT promotion_code AS promotion, sum(txn_count) AS sales, sum(net_revenue) AS \"net revenue $\",\n       sum(discount_amount) AS \"discount $\",\n       round(100 * sum(discount_amount) / NULLIF(sum(gross_amount), 0), 1) AS \"discount %\",\n       round(100 * sum(gross_margin) / NULLIF(sum(net_revenue), 0), 1) AS \"margin %\"\nFROM dwh.mv_sales_detail_monthly WHERE channel_name IN ($channel) AND state IN ($state) AND disease_category IN ($disease) AND $__timeFilter(month_start) GROUP BY 1 ORDER BY 3 DESC\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Promotions: what each code costs', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "align": "auto",
+                "cellOptions": {
+                  "type": "auto"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "showHeader": true,
+            "cellHeight": "sm",
+            "footer": {
+              "show": false
+            }
+          },
+          "id": 24
+        }
+      ],
+      "gridPos": {
+        "x": 0,
+        "y": 53,
+        "w": 24,
+        "h": 1
+      },
+      "id": 23
+    }
+  ]
+}

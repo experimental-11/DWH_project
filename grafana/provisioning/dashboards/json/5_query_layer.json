@@ -115,7 +115,7 @@
     {
       "type": "stat",
       "title": "Queries executed",
-      "description": "Total analytical queries executed (benchmarks after each pipeline run + business queries run on this dashboard)",
+      "description": "Total analytical queries executed (benchmarks after each pipeline run, business queries Q1-Q3 and every BI dashboard panel fetch)",
       "datasource": {
         "type": "grafana-postgresql-datasource",
         "uid": "pharma_dwh"
@@ -123,7 +123,7 @@
       "gridPos": {
         "x": 0,
         "y": 1,
-        "w": 12,
+        "w": 8,
         "h": 4
       },
       "targets": [
@@ -167,6 +167,59 @@
     },
     {
       "type": "stat",
+      "title": "Daily active query count (today)",
+      "description": "Queries executed since midnight: a counter incremented every time a BI component or business query fetches data, plus the post-load benchmarks",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "pharma_dwh"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 1,
+        "w": 8,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pharma_dwh"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT count(*) AS \"queries today\" FROM audit.query_log WHERE started_at >= date_trunc('day', now())"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#3987e5"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "justifyMode": "center",
+        "wideLayout": true
+      },
+      "id": 3
+    },
+    {
+      "type": "stat",
       "title": "Query error rate",
       "description": "failed queries / executed queries x 100",
       "datasource": {
@@ -174,9 +227,9 @@
         "uid": "pharma_dwh"
       },
       "gridPos": {
-        "x": 12,
+        "x": 16,
         "y": 1,
-        "w": 12,
+        "w": 8,
         "h": 4
       },
       "targets": [
@@ -229,7 +282,7 @@
         "justifyMode": "center",
         "wideLayout": true
       },
-      "id": 3
+      "id": 4
     },
     {
       "type": "barchart",
@@ -326,7 +379,132 @@
         "xTickLabelRotation": 0,
         "xTickLabelSpacing": 0
       },
-      "id": 4
+      "id": 5
+    },
+    {
+      "type": "timeseries",
+      "title": "Daily active query count",
+      "description": "Queries executed per day, by who asked: BI dashboard panels, business queries Q1-Q3, and the benchmarks run after each pipeline load",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "pharma_dwh"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 15,
+        "w": 12,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pharma_dwh"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "SELECT date_trunc('day', started_at) AS time,\n       CASE variant WHEN 'bi_dashboard' THEN 'BI dashboards' WHEN 'live_dashboard' THEN 'Business queries Q1-Q3'\n                    ELSE 'Post-load benchmarks' END AS metric,\n       count(*) AS value\nFROM audit.query_log WHERE $__timeFilter(started_at) GROUP BY 1, 2 ORDER BY 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "bars",
+            "lineWidth": 2,
+            "fillOpacity": 80,
+            "pointSize": 8,
+            "showPoints": "auto",
+            "spanNulls": true,
+            "axisSoftMin": 0,
+            "lineInterpolation": "linear"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 6
+    },
+    {
+      "type": "barchart",
+      "title": "Avg execution time per BI widget (ms)",
+      "description": "Average fetch time of every BI dashboard panel and business query (slowest first). A long bar points to a panel that needs a summary table or index",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "pharma_dwh"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 15,
+        "w": 12,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pharma_dwh"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT widget_name AS widget, round(avg(duration_ms), 1) AS \"avg ms\"\nFROM audit.query_log WHERE status = 'success' AND variant IN ('bi_dashboard', 'live_dashboard')\nGROUP BY widget_name ORDER BY 2 DESC LIMIT 25"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#199e70"
+          },
+          "custom": {
+            "fillOpacity": 85,
+            "lineWidth": 0,
+            "gradientMode": "none",
+            "axisGridShow": true,
+            "axisSoftMin": 0
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "xField": "widget",
+        "showValue": "auto",
+        "stacking": "none",
+        "groupWidth": 0.7,
+        "barWidth": 0.85,
+        "barRadius": 0.1,
+        "legend": {
+          "showLegend": false,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "xTickLabelRotation": 0,
+        "xTickLabelSpacing": 0
+      },
+      "id": 7
     },
     {
       "type": "row",
@@ -335,11 +513,11 @@
       "panels": [],
       "gridPos": {
         "x": 0,
-        "y": 15,
+        "y": 25,
         "w": 24,
         "h": 1
       },
-      "id": 5
+      "id": 8
     },
     {
       "type": "table",
@@ -351,7 +529,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 16,
+        "y": 26,
         "w": 12,
         "h": 12
       },
@@ -386,7 +564,7 @@
           "show": false
         }
       },
-      "id": 6
+      "id": 9
     },
     {
       "type": "barchart",
@@ -398,7 +576,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 16,
+        "y": 26,
         "w": 12,
         "h": 12
       },
@@ -452,7 +630,7 @@
         "xTickLabelRotation": 0,
         "xTickLabelSpacing": 0
       },
-      "id": 7
+      "id": 10
     },
     {
       "type": "barchart",
@@ -464,7 +642,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 28,
+        "y": 38,
         "w": 12,
         "h": 13
       },
@@ -549,7 +727,7 @@
         "xTickLabelRotation": 0,
         "xTickLabelSpacing": 0
       },
-      "id": 8
+      "id": 11
     },
     {
       "type": "table",
@@ -561,7 +739,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 28,
+        "y": 38,
         "w": 12,
         "h": 13
       },
@@ -596,7 +774,7 @@
           "show": false
         }
       },
-      "id": 9
+      "id": 12
     },
     {
       "type": "barchart",
@@ -608,7 +786,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 41,
+        "y": 51,
         "w": 12,
         "h": 10
       },
@@ -662,7 +840,7 @@
         "xTickLabelRotation": 0,
         "xTickLabelSpacing": 0
       },
-      "id": 10
+      "id": 13
     },
     {
       "type": "table",
@@ -674,7 +852,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 41,
+        "y": 51,
         "w": 12,
         "h": 10
       },
@@ -709,7 +887,7 @@
           "show": false
         }
       },
-      "id": 11
+      "id": 14
     }
   ]
 }

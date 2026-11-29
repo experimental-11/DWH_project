@@ -104,6 +104,94 @@ GROUP BY f.sale_date, c.channel_name, COALESCE(m.therapeutic_category, 'Unknown'
 CREATE UNIQUE INDEX IF NOT EXISTS ux_mv_daily ON dwh.mv_sales_daily (sale_date, channel_name, therapeutic_category);
 
 -- =====================================================================================
+-- BI layer (Milestone 2): summary tables behind the business dashboards (Grafana folder
+-- "Pharma BI - Phase 1 SDI"). Grouping columns are COALESCEd so the UNIQUE index has no
+-- NULLs and every MV can be refreshed CONCURRENTLY.
+-- =====================================================================================
+
+-- (earlier drafts of the BI layer had two separate sales tables; they are replaced by the combined one below)
+DROP MATERIALIZED VIEW IF EXISTS dwh.mv_sales_region_monthly;
+DROP MATERIALIZED VIEW IF EXISTS dwh.mv_sales_pricing_monthly;
+
+-- ---------- BI 1 (Sales Performance): one combined monthly table so every panel can be filtered
+-- by channel, state and disease category at the same time (~72k rows instead of 500k facts)
+CREATE MATERIALIZED VIEW IF NOT EXISTS dwh.mv_sales_detail_monthly AS
+SELECT d.month_start,
+       c.channel_name,
+       COALESCE(l.region, 'Unknown')                AS state,
+       m.medicine_id,
+       COALESCE(m.disease_category, 'Unknown')      AS disease_category,
+       CASE WHEN p.has_discount THEN 'Discounted' ELSE 'Full price' END AS discount_flag,
+       COALESCE(p.promotion_code, 'None')           AS promotion_code,
+       count(*)                                     AS txn_count,
+       sum(f.quantity)                              AS units_sold,
+       round(sum(f.gross_amount), 2)                AS gross_amount,
+       round(sum(f.discount_amount), 2)             AS discount_amount,
+       round(sum(f.net_revenue), 2)                 AS net_revenue,
+       round(sum(f.cost_amount), 2)                 AS cost_amount,
+       round(sum(f.gross_margin), 2)                AS gross_margin
+FROM dwh.fact_sales f
+JOIN dwh.dim_date d          ON d.date_key = f.date_key
+JOIN dwh.dim_channel c       ON c.channel_key = f.channel_key
+JOIN dwh.dim_location l      ON l.location_key = f.location_key
+JOIN dwh.dim_medicine m      ON m.medicine_key = f.medicine_key
+JOIN dwh.dim_sales_profile p ON p.profile_key = f.profile_key
+GROUP BY 1, 2, 3, 4, 5, 6, 7;
+CREATE UNIQUE INDEX IF NOT EXISTS ux_mv_sales_detail
+    ON dwh.mv_sales_detail_monthly (month_start, channel_name, state, medicine_id, disease_category, discount_flag, promotion_code);
+
+-- ---------- BI 2 (Demand & Supply Risk): hospital service level (forecast, request, supply, stockouts) -----------
+-- forecast error (WAPE) needs |actual - forecast| per hospital x medicine x month; rebuild the view once
+-- if an older version without that column exists
+DO $$ BEGIN
+    IF to_regclass('dwh.mv_hospital_service_monthly') IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM pg_attribute WHERE attrelid = 'dwh.mv_hospital_service_monthly'::regclass
+                                     AND attname = 'abs_error_qty') THEN
+        DROP MATERIALIZED VIEW dwh.mv_hospital_service_monthly;
+    END IF;
+END $$;
+CREATE MATERIALIZED VIEW IF NOT EXISTS dwh.mv_hospital_service_monthly AS
+SELECT d.month_start,
+       h.hospital_id,
+       COALESCE(h.hospital_name, h.hospital_id)    AS hospital_name,
+       COALESCE(h.region, 'Unknown')               AS state,
+       COALESCE(m.therapeutic_category, 'Unknown') AS therapeutic_category,
+       COALESCE(m.formulary_status, 'Unknown')     AS formulary_status,
+       sum(f.forecast_qty)     AS forecast_qty,
+       sum(f.requested_qty)    AS requested_qty,
+       sum(f.approved_qty)     AS approved_qty,
+       sum(f.received_qty)     AS received_qty,
+       sum(f.actual_qty)       AS actual_qty,
+       sum(f.unfulfilled_qty)  AS unfulfilled_qty,
+       sum(f.emergency_qty)    AS emergency_qty,
+       sum(f.stockout_days)    AS stockout_days,
+       sum(abs(f.actual_qty - f.forecast_qty)) AS abs_error_qty   -- for WAPE (forecast error)
+FROM dwh.fact_hospital_demand f
+JOIN dwh.dim_date d     ON d.date_key = f.month_date_key
+JOIN dwh.dim_hospital h ON h.hospital_key = f.hospital_key
+JOIN dwh.dim_medicine m ON m.medicine_key = f.medicine_key
+GROUP BY 1, 2, 3, 4, 5, 6;
+CREATE UNIQUE INDEX IF NOT EXISTS ux_mv_hospital_service
+    ON dwh.mv_hospital_service_monthly (month_start, hospital_id, therapeutic_category, formulary_status);
+
+-- ---------- BI 2 (Demand & Supply Risk): monthly sales per medicine (velocity over any time range) --------------
+CREATE MATERIALIZED VIEW IF NOT EXISTS dwh.mv_medicine_monthly AS
+SELECT d.month_start,
+       m.medicine_id,
+       c.channel_name,
+       sum(f.quantity)               AS units_sold,
+       sum(f.returned_qty)           AS units_returned,
+       round(sum(f.net_revenue), 2)  AS net_revenue,
+       count(*)                      AS txn_count
+FROM dwh.fact_sales f
+JOIN dwh.dim_date d     ON d.date_key = f.date_key
+JOIN dwh.dim_medicine m ON m.medicine_key = f.medicine_key
+JOIN dwh.dim_channel c  ON c.channel_key = f.channel_key
+GROUP BY 1, 2, 3;
+CREATE UNIQUE INDEX IF NOT EXISTS ux_mv_medicine_monthly
+    ON dwh.mv_medicine_monthly (month_start, medicine_id, channel_name);
+
+-- =====================================================================================
 -- Parameterised dimensional queries for stakeholders (used by Grafana dashboard
 -- "7 · Run Dimensional Queries"). Every call times itself and is logged to
 -- audit.query_log (variant = 'live_dashboard'), so each BI fetch increments the

@@ -8,3 +8,11 @@ providers:
     updateIntervalSeconds: 30
     options:
       path: /etc/grafana/provisioning/dashboards/json
+  - name: pharma-phase1-bi
+    folder: "Pharma BI - Phase 1 SDI"
+    type: file
+    disableDeletion: false
+    allowUiUpdates: true
+    updateIntervalSeconds: 30
+    options:
+      path: /etc/grafana/provisioning/dashboards/bi

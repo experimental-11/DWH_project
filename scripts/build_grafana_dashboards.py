@@ -13,13 +13,21 @@ Dashboards (plan document, Core DE requirements):
   3. Storage & staging    - row counts, storage footprint (MB) per source domain, date coverage
   4. Transformation       - step durations, rows per dim/fact, validation rejects, SCD2 history
   5. Query layer          - queries executed, query error rate, avg execution time per dashboard
-                            widget, and the 3 business queries (Q1-Q3) with dropdowns
+                            widget, daily active query count, and the 3 business queries (Q1-Q3)
+
+BI dashboards (Milestone 2, folder "Pharma BI - Phase 1 SDI"), all read from materialized views:
+  BI 1. Sales performance   - revenue, margin, selling price, channels, states, top medicines, disease areas
+  BI 2. Demand & supply risk - hospital forecast vs actual, unfulfilled demand, fast vs slow movers
+KPI cards show the last 12 months, the change vs the 12 months before, and whether the target is met.
+Every BI panel logs its own fetch (time + rows) to audit.query_log (variant 'bi_dashboard'),
+which feeds the Daily Active Query Count and per-widget execution time on dashboard 5.
 """
 import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT_DIR = ROOT / "grafana/provisioning/dashboards/json"
+BI_DIR = ROOT / "grafana/provisioning/dashboards/bi"
 DS = {"type": "grafana-postgresql-datasource", "uid": "pharma_dwh"}
 
 # categorical slots (validated reference palette, dark-surface steps - Grafana's default theme)
@@ -39,7 +47,7 @@ def _base(title, desc, kind, x, y, w, h, sql, fmt="table", ds=DS):
             "fieldConfig": {"defaults": {}, "overrides": []}, "options": {}}
 
 
-def stat(title, desc, x, y, sql, unit="none", color=BLUE, decimals=None, w=6, h=4, thresholds=None):
+def stat(title, desc, x, y, sql, unit="none", color=BLUE, decimals=None, w=6, h=4, thresholds=None, text_value=False):
     p = _base(title, desc, "stat", x, y, w, h, sql)
     d = p["fieldConfig"]["defaults"]
     d["unit"] = unit
@@ -50,7 +58,8 @@ def stat(title, desc, x, y, sql, unit="none", color=BLUE, decimals=None, w=6, h=
         d["thresholds"] = {"mode": "absolute", "steps": thresholds}
     else:
         d["color"] = {"mode": "fixed", "fixedColor": color}
-    p["options"] = {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": False},
+    # a stat shows only numeric fields by default; text values (e.g. a date span) need "/.*/"
+    p["options"] = {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "/.*/" if text_value else "", "values": False},
                     "colorMode": "value", "graphMode": "none", "textMode": "value_and_name",
                     "justifyMode": "center", "wideLayout": True}
     return p
@@ -132,11 +141,44 @@ def dashboard(uid, title, panels, time_from="now-24h", tags=(), refresh="10s", v
             "panels": panels}
 
 
-def variable(name, label, sql):
-    """Dropdown filled by a SQL query (first value selected by default)."""
-    return {"name": name, "label": label, "type": "query", "datasource": DS, "query": sql,
-            "definition": sql, "refresh": 1, "sort": 0, "multi": False, "includeAll": False,
-            "current": {}, "hide": 0}
+def variable(name, label, sql, multi=False):
+    """Dropdown filled by a SQL query (first value selected by default; multi = pick several or All)."""
+    v = {"name": name, "label": label, "type": "query", "datasource": DS, "query": sql,
+         "definition": sql, "refresh": 1, "sort": 0, "multi": multi, "includeAll": multi,
+         "current": {}, "hide": 0}
+    if multi:
+        v["current"] = {"selected": True, "text": ["All"], "value": ["$__all"]}
+    return v
+
+
+def pie(title, desc, x, y, w, h, sql, colors=None, unit="none"):
+    p = _base(title, desc, "piechart", x, y, w, h, sql)
+    p["fieldConfig"]["defaults"] = {"unit": unit, "color": {"mode": "palette-classic"}}
+    p["fieldConfig"]["overrides"] = [
+        {"matcher": {"id": "byName", "options": name},
+         "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": c}}]}
+        for name, c in (colors or {}).items()]
+    p["options"] = {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": True},
+                    "pieType": "donut", "displayLabels": ["name", "percent"],
+                    "legend": {"showLegend": True, "displayMode": "table", "placement": "right",
+                               "values": ["value", "percent"]},
+                    "tooltip": {"mode": "single"}}
+    return p
+
+
+def logged(widget, sql):
+    """Wrap a BI panel query so every fetch is timed and counted in audit.query_log.
+
+    The panel query runs once (MATERIALIZED CTE); the data-modifying CTE always executes, counts the
+    rows (which forces the panel query to finish first) and then reads the clock, so duration_ms is
+    the real time of this fetch. This is the 'counter incremented every time a BI component fetches
+    data' behind the Daily Active Query Count."""
+    w = widget.replace("'", "''")
+    return (f"WITH r AS MATERIALIZED (\n{sql.strip()}\n),\n_log AS (\n"
+            "  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n"
+            f"  SELECT 'grafana', '{w}', 'bi_dashboard', statement_timestamp(),\n"
+            "         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n"
+            "  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r")
 
 
 # ----------------------------------------------------------------------------- 1. batch ingestion
@@ -223,7 +265,7 @@ WHERE run_id = {LATEST_STORAGE} AND schema_name = 'staging'""", unit="short"),
     stat("Sales date coverage", "MAX(sale_date) - MIN(sale_date) in fact_sales; should span 2023-2025 (+ refreshes)",
          18, 3, """
 SELECT DISTINCT ON (table_name) to_char(min_date,'YYYY-MM-DD') || ' → ' || to_char(max_date,'YYYY-MM-DD') AS span
-FROM audit.date_coverage WHERE table_name = 'dwh.fact_sales' ORDER BY table_name, captured_at DESC"""),
+FROM audit.date_coverage WHERE table_name = 'dwh.fact_sales' ORDER BY table_name, captured_at DESC""", text_value=True),
     bar("Storage footprint by source domain (MB)", "Recommended chart: storage contributed by each of the 7 source "
         "domains (staging + warehouse tables built from it); pipeline metadata shown separately", 0, 7, 12, 10, f"""
 SELECT source_domain AS domain, round(sum(size_bytes) / 1048576.0, 2) AS "MB"
@@ -255,12 +297,15 @@ ORDER BY 1""", unit="short", multi=True),
 
 # ----------------------------------------------------------------------------- 5. query layer
 perf_panels = [
-    stat("Queries executed", "Total analytical queries executed (benchmarks after each pipeline run + business "
-         "queries run on this dashboard)", 0, 0, "SELECT count(*) AS queries FROM audit.query_log",
-         w=12),
-    stat("Query error rate", "failed queries / executed queries x 100", 12, 0, """
+    stat("Queries executed", "Total analytical queries executed (benchmarks after each pipeline run, business "
+         "queries Q1-Q3 and every BI dashboard panel fetch)", 0, 0, "SELECT count(*) AS queries FROM audit.query_log",
+         w=8),
+    stat("Daily active query count (today)", "Queries executed since midnight: a counter incremented every time "
+         "a BI component or business query fetches data, plus the post-load benchmarks", 8, 0, """
+SELECT count(*) AS "queries today" FROM audit.query_log WHERE started_at >= date_trunc('day', now())""", w=8),
+    stat("Query error rate", "failed queries / executed queries x 100", 16, 0, """
 SELECT round(100.0 * count(*) FILTER (WHERE status <> 'success') / NULLIF(count(*), 0), 2) AS "error rate"
-FROM audit.query_log""", unit="percent", decimals=2, w=12,
+FROM audit.query_log""", unit="percent", decimals=2, w=8,
          thresholds=[{"color": GOOD, "value": None}, {"color": CRITICAL, "value": 0.01}]),
     bar("Avg execution time per dashboard widget (ms)", "Average query time per widget/KPI card, raw star join vs "
         "materialized view - spots unoptimised joins", 0, 4, 24, 10, """
@@ -271,6 +316,18 @@ FROM audit.query_log WHERE status = 'success' AND variant IN ('raw_star_join', '
 GROUP BY widget_name ORDER BY 2 DESC NULLS LAST""",
         "widget", unit="ms", horizontal=False,
         colors={"raw star join": ORANGE, "materialized view": BLUE}),
+    timeseries("Daily active query count", "Queries executed per day, by who asked: BI dashboard panels, business "
+               "queries Q1-Q3, and the benchmarks run after each pipeline load", 0, 14, 12, 10, """
+SELECT date_trunc('day', started_at) AS time,
+       CASE variant WHEN 'bi_dashboard' THEN 'BI dashboards' WHEN 'live_dashboard' THEN 'Business queries Q1-Q3'
+                    ELSE 'Post-load benchmarks' END AS metric,
+       count(*) AS value
+FROM audit.query_log WHERE $__timeFilter(started_at) GROUP BY 1, 2 ORDER BY 1""", draw="bars", multi=True),
+    bar("Avg execution time per BI widget (ms)", "Average fetch time of every BI dashboard panel and business query "
+        "(slowest first). A long bar points to a panel that needs a summary table or index", 12, 14, 12, 10, """
+SELECT widget_name AS widget, round(avg(duration_ms), 1) AS "avg ms"
+FROM audit.query_log WHERE status = 'success' AND variant IN ('bi_dashboard', 'live_dashboard')
+GROUP BY widget_name ORDER BY 2 DESC LIMIT 25""", "widget", unit="ms", color_one=AQUA),
 ]
 
 
@@ -394,11 +451,368 @@ _biz = [p for p in business_panels if p["type"] != "text"]          # Q1-Q3 pane
 query = dashboard("pharma-query-layer", "5 · Analytical Query Layer", [
     row("Query performance", 0),
     *_shift(perf_panels, 1),
-    row("Business queries (Q1-Q3): pick the parameters in the dropdowns at the top", 15),
-    *_shift(_biz, 13),
+    row("Business queries (Q1-Q3): pick the parameters in the dropdowns at the top", 25),
+    *_shift(_biz, 23),
 ], time_from="now-7d", tags=["query", "business"], refresh="",
    variables=[variable("year", "Q1 year", YEARS), variable("disease", "Q1 disease category", DISEASES),
               variable("q2_year", "Q2 year", YEARS), variable("quarter", "Q3 quarter", QUARTERS)])
+
+# ============================================================================= BI dashboards (Milestone 2)
+# Two business dashboards on the SDI data mart, one per half of "Sales & Demand Intelligence":
+#   BI 1 Sales Performance   - what we sell and what we earn        (sales / finance)
+#   BI 2 Demand & Supply Risk - what is needed and what moves        (supply planners / stock managers)
+# Reading order on both: KPI cards -> trends -> breakdowns -> details (collapsed row).
+# Grafana runs with the light (white) theme (GF_USERS_DEFAULT_THEME=light in docker-compose.yml).
+# They read the materialized views built in sql/30_query_layer.sql; charts use the Grafana time picker
+# (default 2023-01-01 -> now, so every refresh that adds a month shows up automatically) and every
+# panel is wrapped in logged() so its fetches count towards the query metrics on dashboard 5.
+CHANNEL_COLORS = {"Retail Pharmacy": BLUE, "Hospital Pharmacy": ORANGE, "E-commerce": AQUA}
+BI_TIME = "2023-01-01T00:00:00.000Z"
+CHANNELS = "SELECT channel_name FROM dwh.dim_channel ORDER BY 1"
+HOSPITALS = "SELECT DISTINCT hospital_name FROM dwh.mv_hospital_service_monthly ORDER BY 1"
+COLD = "SELECT 'All' UNION ALL SELECT 'Cold chain only' UNION ALL SELECT 'Not cold chain'"
+COLD_FILTER = "('$cold' = 'All' OR m.is_cold_chain = ('$cold' = 'Cold chain only'))"
+MEDICINES = ("SELECT m.medicine_name FROM dwh.mv_medicine_monthly s JOIN dwh.dim_medicine m "
+             "ON m.medicine_id = s.medicine_id AND m.is_current GROUP BY 1 ORDER BY sum(s.units_sold) DESC")
+UP, DOWN = "▲", "▼"
+KPI_INK = "#1f4e78"          # dark blue for the KPI numbers: high contrast on the white (light) theme
+
+
+def bi(kind, title, desc, *args, **kw):
+    """Build a BI panel whose SQL is logged under its own title."""
+    args = list(args)
+    i = 4 if kind in (bar, timeseries, table, pie) else 2      # position of the sql argument
+    args[i] = logged(title, args[i])
+    return kind(title, desc, *args, **kw)
+
+
+def collapsed_row(title, y, panels):
+    """A section that starts closed; its panels sit inside the row (click the title to open)."""
+    r = row(title, y)
+    r["collapsed"] = True
+    r["panels"] = panels
+    return r
+
+
+# ----------------------------------------------------------------------------- KPI cards
+# A KPI card shows three things: the value for the LAST 12 MONTHS of data, the change against the
+# 12 months before (green = better, red = worse) and whether the target is met (✔ / ✖).
+# "Last 12 months" is counted back from the newest month in the warehouse, so after every refresh
+# the window moves forward by one month and the cards change.
+def _win(which):
+    if which == "cur":
+        return "month_start > b.last - interval '12 months'"
+    return "month_start > b.last - interval '24 months' AND month_start <= b.last - interval '12 months'"
+
+
+FMT = {"usd": ("'FM\"$\"999,999,999,990'", "pct"), "count": ("'FM999,999,990'", "pct"),
+       "usd2": ("'FM\"$\"990.00'", "pct"),
+       "pct": ("'FM990.0\"%\"'", "pts"), "ratio": ("'FM0.000'", "abs"), "int": ("'FM990'", "abs")}
+
+
+def kpi(title, desc, x, y, last_src, value_sql, fmt, higher_better, target=None, w=6, h=7, value_h=4):
+    """value_sql: 'SELECT <expr> AS v FROM ..., b WHERE ... AND {win}' (b.last = newest month).
+    target: None, 'no_decline', or (op, number, label) with op in '>=', '<=', '=', 'between'.
+    higher_better: True / False colours the change green or red; None shows the direction only (grey).
+    Returns TWO panels that look like one card: a large number (runs the query) and, under it, a caption with the
+    change and the target that re-uses the first panel's result (Grafana "-- Dashboard --" source), so each KPI
+    is queried and counted once."""
+    num_fmt, change = FMT[fmt]
+    cur = value_sql.replace("{win}", _win("cur"))
+    prev = value_sql.replace("{win}", _win("prev"))
+    if change == "pct":
+        delta = "to_char(abs(100 * (c.v / p.v - 1)), 'FM9990.0') || '%'"
+    elif change == "pts":
+        delta = "to_char(abs(c.v - p.v), 'FM990.0') || ' pts'"
+    else:
+        delta = f"to_char(abs(c.v - p.v), {num_fmt})"
+    if target is None:
+        tgt = "'no target (tracked for direction)'"
+    elif target == "no_decline":
+        tgt = "CASE WHEN c.v >= p.v THEN '✔ met: no decline' ELSE '✖ missed: no decline' END"
+    else:
+        op, val, label = target
+        cond = f"c.v BETWEEN {val[0]} AND {val[1]}" if op == "between" else f"c.v {op} {val}"
+        tgt = f"CASE WHEN {cond} THEN '✔ met: {label}' ELSE '✖ missed: {label}' END"
+    sql = f"""
+WITH b AS (SELECT max(month_start) AS last FROM {last_src}),
+c AS ({cur}),
+p AS ({prev})
+SELECT to_char(c.v, {num_fmt}) AS "last 12 months",
+       CASE WHEN p.v IS NULL OR p.v = 0 THEN 'no earlier data'
+            WHEN c.v = p.v THEN '= no change'
+            WHEN c.v > p.v THEN '{UP} ' || {delta} ELSE '{DOWN} ' || {delta} END AS "vs previous 12 months",
+       {tgt} AS "target"
+FROM c, p"""
+    regex = lambda pat, col, i: {"type": "regex", "options": {"pattern": pat, "result": {"color": col, "index": i}}}
+    # top: the number, large
+    top = _base(title, desc, "stat", x, y, w, value_h, logged(title, sql))
+    top["fieldConfig"]["defaults"] = {"color": {"mode": "fixed", "fixedColor": KPI_INK}}
+    top["options"] = {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "/^last 12 months$/", "values": False},
+                      "colorMode": "value", "graphMode": "none", "textMode": "value", "justifyMode": "center",
+                      "wideLayout": True, "text": {"valueSize": 40}}
+    # bottom: caption with the change and the target, re-using the top panel's data
+    cap = _base("", desc, "stat", x, y + value_h, w, h - value_h, "SELECT 1")
+    cap["datasource"] = {"type": "datasource", "uid": "-- Dashboard --"}
+    cap["targets"] = [{"refId": "A", "datasource": {"type": "datasource", "uid": "-- Dashboard --"}, "panelId": None}]
+    cap["_kpi_source"] = top
+    cap["transparent"] = True
+    good, bad = (UP, DOWN) if higher_better else (DOWN, UP)    # higher_better=None: direction only, grey
+    cap["fieldConfig"]["defaults"] = {"color": {"mode": "fixed", "fixedColor": "#6e7681"}}
+    cap["fieldConfig"]["overrides"] = [
+        {"matcher": {"id": "byName", "options": "vs previous 12 months"}, "properties": [
+            {"id": "mappings", "value": [] if higher_better is None else
+             [regex(f"^{good}.*", GOOD, 0), regex(f"^{bad}.*", CRITICAL, 1)]}]},
+        {"matcher": {"id": "byName", "options": "target"}, "properties": [
+            {"id": "mappings", "value": [regex("^✔.*", GOOD, 0), regex("^✖.*", CRITICAL, 1)]}]},
+    ]
+    cap["options"] = {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "/^(vs previous 12 months|target)$/",
+                                        "values": False},
+                      "colorMode": "value", "graphMode": "none", "textMode": "value_and_name",
+                      "orientation": "auto", "justifyMode": "center", "wideLayout": True,
+                      "text": {"titleSize": 11, "valueSize": 15}}
+    return [top, cap]
+
+
+def bi_dashboard(uid, title, panels, variables=()):
+    flat = []
+    for p in panels:
+        flat.extend(p if isinstance(p, list) else [p])
+    board = dashboard(uid, title, flat, time_from=BI_TIME, tags=["bi", "sdi"], refresh="1m",
+                      variables=variables)
+    for p in board["panels"]:
+        src = p.pop("_kpi_source", None)
+        if src is not None:
+            p["targets"][0]["panelId"] = src["id"]
+    board["tags"] = ["phase1", "pharma", "bi", "sdi"]
+    # number the panels inside collapsed rows too
+    nxt = max(p["id"] for p in board["panels"]) + 1
+    for p in board["panels"]:
+        for q in p.get("panels", []):
+            q["id"] = nxt
+            nxt += 1
+    return board
+
+
+# ----------------------------------------------------------------------------- BI 1. sales performance
+# One combined monthly table (dwh.mv_sales_detail_monthly) feeds every panel, so all four filters
+# (time, channel, state, disease category) apply to every panel.
+SD = "dwh.mv_sales_detail_monthly"
+STATES = "SELECT DISTINCT state FROM dwh.mv_sales_detail_monthly ORDER BY 1"
+DISEASES_BI = "SELECT DISTINCT disease_category FROM dwh.mv_sales_detail_monthly ORDER BY 1"
+SW = "channel_name IN ($channel) AND state IN ($state) AND disease_category IN ($disease)"
+SF = f"{SW} AND $__timeFilter(month_start)"
+sales_bi = bi_dashboard("pharma-bi-sales", "BI 1 · Sales Performance: What We Sell and What We Earn", [
+    text("**Sales performance.** How much do we sell, are we growing, and what do we really earn? KPI cards compare "
+         "the **last 12 months** with the 12 months before and show whether the target is met; the charts follow the "
+         "time range at the top right. Filters at the top: channel, state and disease category.", 0, 0, h=2),
+    # 1. KPI cards
+    row("1 · Sales KPIs (last 12 months vs the 12 months before)", 2),
+    kpi("Net revenue", "Net sales after discounts. Target: no decline against the previous 12 months", 0, 3, SD,
+        f"SELECT sum(net_revenue) AS v FROM {SD}, b WHERE {SW} AND {{win}}", "usd", True, "no_decline"),
+    kpi("Gross margin %", "gross margin / net revenue x 100, from the totals (not an average of percentages). "
+        "Target: at least 23.4%, the 3-year average", 6, 3, SD,
+        f"SELECT round(100 * sum(gross_margin) / NULLIF(sum(net_revenue), 0), 2) AS v FROM {SD}, b "
+        f"WHERE {SW} AND {{win}}", "pct", True, (">=", 23.4, "≥ 23.4%")),
+    kpi("Packs sold", "Units sold. Target: no decline against the previous 12 months", 12, 3, SD,
+        f"SELECT sum(units_sold) AS v FROM {SD}, b WHERE {SW} AND {{win}}", "count", True, "no_decline"),
+    kpi("Average selling price (per pack)", "net revenue / packs sold. Together with packs sold it shows whether "
+        "revenue moved because of volume or price. No target: a higher price is not automatically good, because "
+        "it can cost volume", 18, 3, SD,
+        f"SELECT round(sum(net_revenue) / NULLIF(sum(units_sold), 0), 4) AS v FROM {SD}, b WHERE {SW} AND {{win}}",
+        "usd2", None),
+    # 2. trends
+    row("2 · Trends", 10),
+    bi(timeseries, "Monthly net revenue by channel", "Net revenue per month for each sales channel", 0, 11, 12, 9, f"""
+SELECT month_start::timestamp AS time, channel_name AS metric, sum(net_revenue) AS value
+FROM {SD} WHERE {SF} GROUP BY 1, 2 ORDER BY 1""", unit="currencyUSD", multi=True),
+    bi(timeseries, "Monthly gross margin %: full price vs discounted", "Margin % per month for full-price and "
+       "discounted sales, each calculated from its total revenue and cost. The gap is the cost of discounting",
+       12, 11, 12, 9, f"""
+SELECT month_start::timestamp AS time, discount_flag AS metric,
+       round(100 * sum(gross_margin) / NULLIF(sum(net_revenue), 0), 2) AS value
+FROM {SD} WHERE {SF} GROUP BY 1, 2 ORDER BY 1""", unit="percent", multi=True),
+    # 3. where revenue comes from
+    row("3 · Where revenue comes from", 20),
+    bi(pie, "Revenue split by channel", "Share of net revenue per channel", 0, 21, 6, 11, f"""
+SELECT channel_name AS channel, sum(net_revenue) AS "net revenue" FROM {SD} WHERE {SF} GROUP BY 1 ORDER BY 2 DESC""",
+       colors=CHANNEL_COLORS, unit="currencyUSD"),
+    bi(bar, "Net revenue by state", "Where the sales come from (pharmacy location)", 6, 21, 9, 11, f"""
+SELECT state, sum(net_revenue) AS "net revenue" FROM {SD} WHERE {SF} GROUP BY state ORDER BY 2 DESC""",
+       "state", unit="currencyUSD"),
+    bi(bar, "Top 10 medicines by revenue", "The products that bring in the most money (expensive medicines can be "
+       "here even when they sell few packs)", 15, 21, 9, 11, f"""
+SELECT m.medicine_name AS medicine, sum(s.net_revenue) AS "net revenue"
+FROM {SD} s JOIN dwh.dim_medicine m ON m.medicine_id = s.medicine_id AND m.is_current
+WHERE s.channel_name IN ($channel) AND s.state IN ($state) AND s.disease_category IN ($disease)
+  AND $__timeFilter(s.month_start) GROUP BY 1 ORDER BY 2 DESC LIMIT 10""", "medicine",
+       unit="currencyUSD", color_one=AQUA),
+    # 4. profitability
+    row("4 · Profitability", 32),
+    bi(bar, "Gross profit by disease category", "Gross profit (revenue minus cost) per disease area: where the "
+       "profit comes from", 0, 33, 12, 10, f"""
+SELECT disease_category AS "disease category", sum(gross_margin) AS "gross profit"
+FROM {SD} WHERE {SF} GROUP BY 1 ORDER BY 2 DESC""", "disease category", unit="currencyUSD", color_one=AQUA),
+    bi(bar, "Gross margin % by channel: full price vs discounted", "Margin of each channel, split into full-price "
+       "and discounted sales: shows whether the channel or the discount changes margin", 12, 33, 12, 10, f"""
+SELECT channel_name AS channel,
+       round(100 * sum(gross_margin) FILTER (WHERE discount_flag = 'Full price')
+             / NULLIF(sum(net_revenue) FILTER (WHERE discount_flag = 'Full price'), 0), 1) AS "full price",
+       round(100 * sum(gross_margin) FILTER (WHERE discount_flag = 'Discounted')
+             / NULLIF(sum(net_revenue) FILTER (WHERE discount_flag = 'Discounted'), 0), 1) AS "discounted"
+FROM {SD} WHERE {SF} GROUP BY 1 ORDER BY 1""", "channel", unit="percent", horizontal=False,
+       colors={"full price": AQUA, "discounted": ORANGE}),
+    # 5. seasonality
+    row("5 · Seasonality", 43),
+    bi(bar, "Seasonality: average net revenue by calendar month", "Average revenue of each calendar month across "
+       "the years in range (all Januaries, all Februaries, ...): the months to prepare for. Note: the source file "
+       "dates 110,749 sales (22%) exactly on 1 Jan 2024 / 1 Jan 2025, which inflates January", 0, 44, 24, 9, f"""
+SELECT to_char(month_start, 'Mon') AS month, round(avg(rev), 0) AS "avg net revenue"
+FROM (SELECT month_start, sum(net_revenue) AS rev FROM {SD} WHERE {SF} GROUP BY 1) x
+GROUP BY to_char(month_start, 'Mon'), extract(month FROM month_start) ORDER BY extract(month FROM month_start)""",
+       "month", unit="currencyUSD", horizontal=False, color_one=YELLOW),
+    # details (collapsed)
+    collapsed_row("Details: promotions (click to open)", 53, [
+        bi(table, "Promotions: what each code costs", "Sales, revenue, discount and margin per promotion code",
+           0, 54, 24, 8, f"""
+SELECT promotion_code AS promotion, sum(txn_count) AS sales, sum(net_revenue) AS "net revenue $",
+       sum(discount_amount) AS "discount $",
+       round(100 * sum(discount_amount) / NULLIF(sum(gross_amount), 0), 1) AS "discount %",
+       round(100 * sum(gross_margin) / NULLIF(sum(net_revenue), 0), 1) AS "margin %"
+FROM {SD} WHERE {SF} GROUP BY 1 ORDER BY 3 DESC"""),
+    ]),
+], variables=[variable("channel", "Channel", CHANNELS, multi=True),
+              variable("state", "State", STATES, multi=True),
+              variable("disease", "Disease category", DISEASES_BI, multi=True)])
+
+# ----------------------------------------------------------------------------- BI 2. demand & supply risk
+H = "dwh.mv_hospital_service_monthly"
+HW = "hospital_name IN ($hospital)"
+HF = f"{HW} AND $__timeFilter(month_start)"
+MM = "dwh.mv_medicine_monthly s JOIN dwh.dim_medicine m ON m.medicine_id = s.medicine_id AND m.is_current"
+MF = f"s.channel_name IN ($channel) AND $__timeFilter(s.month_start) AND {COLD_FILTER}"
+RANKED = f"""
+SELECT m.medicine_name AS medicine, COALESCE(m.therapeutic_category, 'Unknown') AS class,
+       CASE WHEN m.is_cold_chain THEN 'yes' ELSE 'no' END AS "cold chain",
+       COALESCE(sum(s.units_sold) FILTER (WHERE s.channel_name IN ($channel) AND $__timeFilter(s.month_start)), 0)
+           AS "packs sold"
+FROM dwh.dim_medicine m LEFT JOIN dwh.mv_medicine_monthly s ON s.medicine_id = m.medicine_id
+WHERE m.is_current AND {COLD_FILTER}
+GROUP BY 1, 2, 3"""
+COLD_SLOW = """
+SELECT count(*) FILTER (WHERE z.cold) AS v FROM (
+  SELECT m.is_cold_chain AS cold, COALESCE(sum(s.units_sold), 0) AS packs
+  FROM dwh.dim_medicine m CROSS JOIN b
+  LEFT JOIN dwh.mv_medicine_monthly s ON s.medicine_id = m.medicine_id AND s.channel_name IN ($channel)
+       AND {win}
+  WHERE m.is_current GROUP BY m.medicine_id, m.is_cold_chain ORDER BY packs, m.medicine_id LIMIT 10) z, b"""
+demand_bi = bi_dashboard("pharma-bi-demand", "BI 2 · Demand & Supply Risk: What Is Needed and What Moves", [
+    text("**Demand & supply risk.** Do hospitals get what they need, are their orders in line with their forecasts, "
+         "and which medicines risk running out (fast movers) or expiring (slow movers)? The 6 KPI cards compare the "
+         "**last 12 months** with the 12 months before. Filters: hospital (hospital panels), channel, cold chain "
+         "and medicine (medicine panels).", 0, 0, h=2),
+    # KPI cards (6)
+    kpi("Hospital demand (actual use, packs)", "Packs the hospitals actually used. The arrow is the demand growth "
+        "against the previous 12 months. No target: more or less demand is not good or bad in itself", 0, 2, H,
+        f"SELECT sum(actual_qty) AS v FROM {H}, b WHERE {HW} AND {{win}}", "count", None, w=4),
+    kpi("Requested ÷ forecast", "requested packs / forecast packs. Target: at most 1.05 (orders up to 5% above "
+        "forecast as a safety buffer; more is over-ordering)", 4, 2, H,
+        f"SELECT round(sum(requested_qty) / NULLIF(sum(forecast_qty), 0), 3) AS v FROM {H}, b WHERE {HW} AND {{win}}",
+        "ratio", False, ("<=", 1.05, "≤ 1.05"), w=4),
+    kpi("Forecast accuracy (actual use ÷ forecast)", "actual consumption / forecast packs. Target: between 0.95 "
+        "and 1.05: in total, the forecast is within 5% of what was really used (direction of the error)", 8, 2, H,
+        f"SELECT round(sum(actual_qty) / NULLIF(sum(forecast_qty), 0), 3) AS v FROM {H}, b WHERE {HW} AND {{win}}",
+        "ratio", False, ("between", (0.95, 1.05), "0.95 - 1.05"), w=4),
+    kpi("Forecast error (WAPE)", "Weighted absolute percentage error: the size of every forecast miss (hospital x "
+        "medicine x month), added up without letting misses in opposite directions cancel, divided by actual use. "
+        "Target: at most 10%", 12, 2, H,
+        f"SELECT round(100 * sum(abs_error_qty) / NULLIF(sum(actual_qty), 0), 2) AS v FROM {H}, b WHERE {HW} AND {{win}}",
+        "pct", False, ("<=", 10, "≤ 10%"), w=4),
+    kpi("Unfulfilled packs", "Hospital demand that could not be supplied. Target: 0, because every unfulfilled "
+        "pack is a patient waiting", 16, 2, H,
+        f"SELECT sum(unfulfilled_qty) AS v FROM {H}, b WHERE {HW} AND {{win}}", "count", False, ("=", 0, "0"), w=4),
+    kpi("Cold-chain medicines among the 10 slowest sellers", "How many refrigerated (expensive, perishable) "
+        "medicines are among the 10 slowest sellers. Target: 0, because these are the costliest expiry risks",
+        20, 2, "dwh.mv_medicine_monthly", COLD_SLOW, "int", False, ("=", 0, "0"), w=4),
+    # trends
+    bi(timeseries, "Monthly packs: forecast vs requested vs actual use", "Hospital packs per month (all in packs)",
+       0, 9, 8, 9, f"""
+SELECT month_start::timestamp AS time, m.metric, m.value FROM (
+  SELECT month_start, sum(forecast_qty) AS f, sum(requested_qty) AS r, sum(actual_qty) AS a
+  FROM {H} WHERE {HF} GROUP BY 1) x
+CROSS JOIN LATERAL (VALUES ('forecast', f), ('requested', r), ('actual use', a)) AS m(metric, value)
+ORDER BY 1""", unit="short", multi=True),
+    bi(timeseries, "Monthly packs sold for selected medicines", "Pick medicines in the 'Medicine' dropdown",
+       8, 9, 8, 9, f"""
+SELECT s.month_start::timestamp AS time, m.medicine_name AS metric, sum(s.units_sold) AS value FROM {MM}
+WHERE s.channel_name IN ($channel) AND $__timeFilter(s.month_start) AND m.medicine_name IN ($medicine)
+GROUP BY 1, 2 ORDER BY 1""", unit="short", multi=True),
+    bi(timeseries, "Monthly packs sold: cold-chain medicines", "One line per refrigerated medicine, to plan cold "
+       "storage and stock for each. Note: the source file dates 22% of all sales on 1 Jan 2024 / 1 Jan 2025, "
+       "so January jumps up", 16, 9, 8, 9, f"""
+SELECT s.month_start::timestamp AS time, m.medicine_name AS metric, sum(s.units_sold) AS value FROM {MM}
+WHERE s.channel_name IN ($channel) AND $__timeFilter(s.month_start) AND m.is_cold_chain
+GROUP BY 1, 2 ORDER BY 1""", unit="short", multi=True),
+    # breakdowns: hospital side
+    bi(bar, "Unfulfilled packs by hospital", "Where the shortages happen", 0, 18, 12, 10, f"""
+SELECT hospital_name AS hospital, sum(unfulfilled_qty) AS "unfulfilled packs" FROM {H} WHERE {HF}
+GROUP BY 1 ORDER BY 2 DESC""", "hospital", unit="short", color_one=CRITICAL),
+    bi(bar, "Stockout days by therapeutic class (top 10)", "Which kinds of medicine run out most", 12, 18, 12, 10, f"""
+SELECT therapeutic_category AS class, sum(stockout_days) AS "stockout days" FROM {H} WHERE {HF}
+GROUP BY 1 HAVING sum(stockout_days) > 0 ORDER BY 2 DESC LIMIT 10""", "class", color_one=ORANGE),
+    # breakdowns: medicine side
+    bi(bar, "Top 10 fast-moving medicines (packs)", "Most packs sold in the selected period: need safety stock",
+       0, 28, 12, 11, RANKED + ' ORDER BY "packs sold" DESC, medicine LIMIT 10', "medicine", unit="short",
+       color_one=AQUA),
+    bi(bar, "Top 10 slow-moving medicines (packs)", "Fewest packs sold in the selected period: expiry risk",
+       12, 28, 12, 11, RANKED + ' ORDER BY "packs sold", medicine LIMIT 10', "medicine", unit="short",
+       color_one=ORANGE),
+    # details (collapsed)
+    collapsed_row("Details: hospital scorecard, velocity list, price history (click to open)", 39, [
+        bi(table, "Hospital scorecard", "One row per hospital: forecast quality, supply and shortages for the "
+           "selected time range; the last two columns always compare the last 12 months with the 12 before",
+           0, 40, 24, 10, f"""
+WITH b AS (SELECT max(month_start) AS last FROM {H})
+SELECT hospital_name AS hospital, state,
+       sum(forecast_qty) FILTER (WHERE $__timeFilter(month_start)) AS forecast,
+       sum(requested_qty) FILTER (WHERE $__timeFilter(month_start)) AS requested,
+       sum(actual_qty) FILTER (WHERE $__timeFilter(month_start)) AS "actual use",
+       round(sum(requested_qty) FILTER (WHERE $__timeFilter(month_start)) / NULLIF(sum(forecast_qty) FILTER (WHERE $__timeFilter(month_start)), 0), 3) AS "requested ÷ forecast",
+       round(sum(actual_qty) FILTER (WHERE $__timeFilter(month_start)) / NULLIF(sum(forecast_qty) FILTER (WHERE $__timeFilter(month_start)), 0), 3) AS "actual ÷ forecast",
+       round(100 * sum(abs_error_qty) FILTER (WHERE $__timeFilter(month_start)) / NULLIF(sum(actual_qty) FILTER (WHERE $__timeFilter(month_start)), 0), 1) AS "forecast error (WAPE) %",
+       round(100 * sum(received_qty) FILTER (WHERE $__timeFilter(month_start)) / NULLIF(sum(approved_qty) FILTER (WHERE $__timeFilter(month_start)), 0), 1) AS "received % of approved",
+       sum(unfulfilled_qty) FILTER (WHERE $__timeFilter(month_start)) AS unfulfilled,
+       sum(stockout_days) FILTER (WHERE $__timeFilter(month_start)) AS "stockout days",
+       sum(unfulfilled_qty) FILTER (WHERE month_start > b.last - interval '12 months') AS "unfulfilled, last 12 m",
+       CASE WHEN sum(unfulfilled_qty) FILTER (WHERE month_start > b.last - interval '12 months') > COALESCE(sum(unfulfilled_qty) FILTER (WHERE month_start > b.last - interval '24 months' AND month_start <= b.last - interval '12 months'), 0) THEN '▲ worse'
+            WHEN sum(unfulfilled_qty) FILTER (WHERE month_start > b.last - interval '12 months') < sum(unfulfilled_qty) FILTER (WHERE month_start > b.last - interval '24 months' AND month_start <= b.last - interval '12 months') THEN '▼ better'
+            ELSE '= same' END AS "vs previous 12 m"
+FROM {H}, b WHERE {HW} GROUP BY 1, 2, b.last ORDER BY unfulfilled DESC, 1""",
+           overrides=[{"matcher": {"id": "byName", "options": "vs previous 12 m"}, "properties": [
+               {"id": "custom.cellOptions", "value": {"type": "color-text"}},
+               {"id": "mappings", "value": [
+                   {"type": "regex", "options": {"pattern": "^▲.*", "result": {"color": CRITICAL, "index": 0}}},
+                   {"type": "regex", "options": {"pattern": "^▼.*", "result": {"color": GOOD, "index": 1}}}]}]}]),
+        bi(table, "Velocity list: every medicine ranked", "Rank, class, cold-chain flag and monthly average; "
+           "the bottom of this list is the expiry-risk watch list", 0, 50, 12, 11, f"""
+SELECT rank() OVER (ORDER BY "packs sold" DESC) AS rank, medicine, class, "cold chain", "packs sold",
+       round("packs sold" / GREATEST(1, (SELECT count(DISTINCT month_start) FROM dwh.mv_medicine_monthly
+                                           WHERE $__timeFilter(month_start))), 1) AS "avg packs / month"
+FROM ({RANKED}) v ORDER BY 1, 2"""),
+        bi(table, "Price changes (SCD Type 2 history)", "Medicines whose price changed: every version with its "
+           "validity period. Empty until a data refresh changes prices", 12, 50, 12, 11, """
+SELECT medicine_id, medicine_name AS medicine, version_no AS version, unit_price AS "unit price",
+       valid_from AS "valid from", valid_to AS "valid to", is_current AS current
+FROM dwh.dim_medicine
+WHERE medicine_id IN (SELECT medicine_id FROM dwh.dim_medicine GROUP BY 1 HAVING count(*) > 1)
+ORDER BY medicine_id, version_no"""),
+    ]),
+], variables=[variable("hospital", "Hospital", HOSPITALS, multi=True),
+              variable("channel", "Channel", CHANNELS, multi=True),
+              variable("cold", "Cold chain", COLD),
+              {**variable("medicine", "Medicine", MEDICINES, multi=True), "includeAll": False, "current": {}}])
+
+BI_BOARDS = {"bi1_sales_performance": sales_bi, "bi2_demand_supply_risk": demand_bi}
 
 PROVIDER = """apiVersion: 1
 providers:
@@ -410,6 +824,14 @@ providers:
     updateIntervalSeconds: 30
     options:
       path: /etc/grafana/provisioning/dashboards/json
+  - name: pharma-phase1-bi
+    folder: "Pharma BI - Phase 1 SDI"
+    type: file
+    disableDeletion: false
+    allowUiUpdates: true
+    updateIntervalSeconds: 30
+    options:
+      path: /etc/grafana/provisioning/dashboards/bi
 """
 
 if __name__ == "__main__":
@@ -421,4 +843,9 @@ if __name__ == "__main__":
     (OUT_DIR.parent / "dashboards.yml").write_text(PROVIDER)
     for name, board in boards.items():
         (OUT_DIR / f"{name}.json").write_text(json.dumps(board, indent=2, ensure_ascii=False), encoding="utf-8")
-    print(f"wrote {len(boards)} dashboards to {OUT_DIR}")
+    BI_DIR.mkdir(parents=True, exist_ok=True)
+    for old in BI_DIR.glob("*.json"):
+        old.unlink()
+    for name, board in BI_BOARDS.items():
+        (BI_DIR / f"{name}.json").write_text(json.dumps(board, indent=2, ensure_ascii=False), encoding="utf-8")
+    print(f"wrote {len(boards)} DE dashboards to {OUT_DIR} and {len(BI_BOARDS)} BI dashboards to {BI_DIR}")

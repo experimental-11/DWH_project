@@ -3,6 +3,8 @@
 Files dropped in data/incoming_stream/ are replayed as a stream into staging.iot_readings;
 throughput, latency and malformed counts go to audit.stream_metrics.
 (The IoT data mart itself is Phase 3 - here we only ingest and measure.)
+The batch generator (DAG 01) no longer produces IoT data; a streaming generator that emits
+small batches of readings every tick will be added here in the streaming phase.
 """
 from datetime import datetime, timedelta
 

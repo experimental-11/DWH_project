@@ -1,0 +1,1811 @@
+{
+  "uid": "pharma-bi-demand",
+  "title": "BI 2 · Demand & Supply Risk: What Is Needed and What Moves",
+  "tags": [
+    "phase1",
+    "pharma",
+    "bi",
+    "sdi"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": true,
+  "graphTooltip": 1,
+  "refresh": "1m",
+  "time": {
+    "from": "2023-01-01T00:00:00.000Z",
+    "to": "now"
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "hospital",
+        "label": "Hospital",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "pharma_dwh"
+        },
+        "query": "SELECT DISTINCT hospital_name FROM dwh.mv_hospital_service_monthly ORDER BY 1",
+        "definition": "SELECT DISTINCT hospital_name FROM dwh.mv_hospital_service_monthly ORDER BY 1",
+        "refresh": 1,
+        "sort": 0,
+        "multi": true,
+        "includeAll": true,
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "hide": 0
+      },
+      {
+        "name": "channel",
+        "label": "Channel",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "pharma_dwh"
+        },
+        "query": "SELECT channel_name FROM dwh.dim_channel ORDER BY 1",
+        "definition": "SELECT channel_name FROM dwh.dim_channel ORDER BY 1",
+        "refresh": 1,
+        "sort": 0,
+        "multi": true,
+        "includeAll": true,
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "hide": 0
+      },
+      {
+        "name": "cold",
+        "label": "Cold chain",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "pharma_dwh"
+        },
+        "query": "SELECT 'All' UNION ALL SELECT 'Cold chain only' UNION ALL SELECT 'Not cold chain'",
+        "definition": "SELECT 'All' UNION ALL SELECT 'Cold chain only' UNION ALL SELECT 'Not cold chain'",
+        "refresh": 1,
+        "sort": 0,
+        "multi": false,
+        "includeAll": false,
+        "current": {},
+        "hide": 0
+      },
+      {
+        "name": "medicine",
+        "label": "Medicine",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "pharma_dwh"
+        },
+        "query": "SELECT m.medicine_name FROM dwh.mv_medicine_monthly s JOIN dwh.dim_medicine m ON m.medicine_id = s.medicine_id AND m.is_current GROUP BY 1 ORDER BY sum(s.units_sold) DESC",
+        "definition": "SELECT m.medicine_name FROM dwh.mv_medicine_monthly s JOIN dwh.dim_medicine m ON m.medicine_id = s.medicine_id AND m.is_current GROUP BY 1 ORDER BY sum(s.units_sold) DESC",
+        "refresh": 1,
+        "sort": 0,
+        "multi": true,
+        "includeAll": false,
+        "current": {},
+        "hide": 0
+      }
+    ]
+  },
+  "timepicker": {
+    "refresh_intervals": [
+      "5s",
+      "10s",
+      "30s",
+      "1m",
+      "5m"
+    ]
+  },
+  "panels": [
+    {
+      "type": "text",
+      "title": "",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 2
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "**Demand & supply risk.** Do hospitals get what they need, are their orders in line with their forecasts, and which medicines risk running out (fast movers) or expiring (slow movers)? The 6 KPI cards compare the **last 12 months** with the 12 months before. Filters: hospital (hospital panels), channel, cold chain and medicine (medicine panels)."
+      },
+      "id": 1
+    },
+    {
+      "type": "stat",
+      "title": "Hospital demand (actual use, packs)",
+      "description": "Packs the hospitals actually used. The arrow is the demand growth against the previous 12 months. No target: more or less demand is not good or bad in itself",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "pharma_dwh"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 2,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pharma_dwh"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH r AS MATERIALIZED (\nWITH b AS (SELECT max(month_start) AS last FROM dwh.mv_hospital_service_monthly),\nc AS (SELECT sum(actual_qty) AS v FROM dwh.mv_hospital_service_monthly, b WHERE hospital_name IN ($hospital) AND month_start > b.last - interval '12 months'),\np AS (SELECT sum(actual_qty) AS v FROM dwh.mv_hospital_service_monthly, b WHERE hospital_name IN ($hospital) AND month_start > b.last - interval '24 months' AND month_start <= b.last - interval '12 months')\nSELECT to_char(c.v, 'FM999,999,990') AS \"last 12 months\",\n       CASE WHEN p.v IS NULL OR p.v = 0 THEN 'no earlier data'\n            WHEN c.v = p.v THEN '= no change'\n            WHEN c.v > p.v THEN '▲ ' || to_char(abs(100 * (c.v / p.v - 1)), 'FM9990.0') || '%' ELSE '▼ ' || to_char(abs(100 * (c.v / p.v - 1)), 'FM9990.0') || '%' END AS \"vs previous 12 months\",\n       'no target (tracked for direction)' AS \"target\"\nFROM c, p\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Hospital demand (actual use, packs)', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#1f4e78"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^last 12 months$/",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "wideLayout": true,
+        "text": {
+          "valueSize": 40
+        }
+      },
+      "id": 2
+    },
+    {
+      "type": "stat",
+      "title": "",
+      "description": "Packs the hospitals actually used. The arrow is the demand growth against the previous 12 months. No target: more or less demand is not good or bad in itself",
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Dashboard --"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 6,
+        "w": 4,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "datasource",
+            "uid": "-- Dashboard --"
+          },
+          "panelId": 2
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#6e7681"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "vs previous 12 months"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": []
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "target"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^✔.*",
+                      "result": {
+                        "color": "#0ca30c",
+                        "index": 0
+                      }
+                    }
+                  },
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^✖.*",
+                      "result": {
+                        "color": "#e66767",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^(vs previous 12 months|target)$/",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "center",
+        "wideLayout": true,
+        "text": {
+          "titleSize": 11,
+          "valueSize": 15
+        }
+      },
+      "transparent": true,
+      "id": 3
+    },
+    {
+      "type": "stat",
+      "title": "Requested ÷ forecast",
+      "description": "requested packs / forecast packs. Target: at most 1.05 (orders up to 5% above forecast as a safety buffer; more is over-ordering)",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "pharma_dwh"
+      },
+      "gridPos": {
+        "x": 4,
+        "y": 2,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pharma_dwh"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH r AS MATERIALIZED (\nWITH b AS (SELECT max(month_start) AS last FROM dwh.mv_hospital_service_monthly),\nc AS (SELECT round(sum(requested_qty) / NULLIF(sum(forecast_qty), 0), 3) AS v FROM dwh.mv_hospital_service_monthly, b WHERE hospital_name IN ($hospital) AND month_start > b.last - interval '12 months'),\np AS (SELECT round(sum(requested_qty) / NULLIF(sum(forecast_qty), 0), 3) AS v FROM dwh.mv_hospital_service_monthly, b WHERE hospital_name IN ($hospital) AND month_start > b.last - interval '24 months' AND month_start <= b.last - interval '12 months')\nSELECT to_char(c.v, 'FM0.000') AS \"last 12 months\",\n       CASE WHEN p.v IS NULL OR p.v = 0 THEN 'no earlier data'\n            WHEN c.v = p.v THEN '= no change'\n            WHEN c.v > p.v THEN '▲ ' || to_char(abs(c.v - p.v), 'FM0.000') ELSE '▼ ' || to_char(abs(c.v - p.v), 'FM0.000') END AS \"vs previous 12 months\",\n       CASE WHEN c.v <= 1.05 THEN '✔ met: ≤ 1.05' ELSE '✖ missed: ≤ 1.05' END AS \"target\"\nFROM c, p\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Requested ÷ forecast', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#1f4e78"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^last 12 months$/",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "wideLayout": true,
+        "text": {
+          "valueSize": 40
+        }
+      },
+      "id": 4
+    },
+    {
+      "type": "stat",
+      "title": "",
+      "description": "requested packs / forecast packs. Target: at most 1.05 (orders up to 5% above forecast as a safety buffer; more is over-ordering)",
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Dashboard --"
+      },
+      "gridPos": {
+        "x": 4,
+        "y": 6,
+        "w": 4,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "datasource",
+            "uid": "-- Dashboard --"
+          },
+          "panelId": 4
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#6e7681"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "vs previous 12 months"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^▼.*",
+                      "result": {
+                        "color": "#0ca30c",
+                        "index": 0
+                      }
+                    }
+                  },
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^▲.*",
+                      "result": {
+                        "color": "#e66767",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "target"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^✔.*",
+                      "result": {
+                        "color": "#0ca30c",
+                        "index": 0
+                      }
+                    }
+                  },
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^✖.*",
+                      "result": {
+                        "color": "#e66767",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^(vs previous 12 months|target)$/",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "center",
+        "wideLayout": true,
+        "text": {
+          "titleSize": 11,
+          "valueSize": 15
+        }
+      },
+      "transparent": true,
+      "id": 5
+    },
+    {
+      "type": "stat",
+      "title": "Forecast accuracy (actual use ÷ forecast)",
+      "description": "actual consumption / forecast packs. Target: between 0.95 and 1.05: in total, the forecast is within 5% of what was really used (direction of the error)",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "pharma_dwh"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 2,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pharma_dwh"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH r AS MATERIALIZED (\nWITH b AS (SELECT max(month_start) AS last FROM dwh.mv_hospital_service_monthly),\nc AS (SELECT round(sum(actual_qty) / NULLIF(sum(forecast_qty), 0), 3) AS v FROM dwh.mv_hospital_service_monthly, b WHERE hospital_name IN ($hospital) AND month_start > b.last - interval '12 months'),\np AS (SELECT round(sum(actual_qty) / NULLIF(sum(forecast_qty), 0), 3) AS v FROM dwh.mv_hospital_service_monthly, b WHERE hospital_name IN ($hospital) AND month_start > b.last - interval '24 months' AND month_start <= b.last - interval '12 months')\nSELECT to_char(c.v, 'FM0.000') AS \"last 12 months\",\n       CASE WHEN p.v IS NULL OR p.v = 0 THEN 'no earlier data'\n            WHEN c.v = p.v THEN '= no change'\n            WHEN c.v > p.v THEN '▲ ' || to_char(abs(c.v - p.v), 'FM0.000') ELSE '▼ ' || to_char(abs(c.v - p.v), 'FM0.000') END AS \"vs previous 12 months\",\n       CASE WHEN c.v BETWEEN 0.95 AND 1.05 THEN '✔ met: 0.95 - 1.05' ELSE '✖ missed: 0.95 - 1.05' END AS \"target\"\nFROM c, p\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Forecast accuracy (actual use ÷ forecast)', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#1f4e78"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^last 12 months$/",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "wideLayout": true,
+        "text": {
+          "valueSize": 40
+        }
+      },
+      "id": 6
+    },
+    {
+      "type": "stat",
+      "title": "",
+      "description": "actual consumption / forecast packs. Target: between 0.95 and 1.05: in total, the forecast is within 5% of what was really used (direction of the error)",
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Dashboard --"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 6,
+        "w": 4,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "datasource",
+            "uid": "-- Dashboard --"
+          },
+          "panelId": 6
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#6e7681"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "vs previous 12 months"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^▼.*",
+                      "result": {
+                        "color": "#0ca30c",
+                        "index": 0
+                      }
+                    }
+                  },
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^▲.*",
+                      "result": {
+                        "color": "#e66767",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "target"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^✔.*",
+                      "result": {
+                        "color": "#0ca30c",
+                        "index": 0
+                      }
+                    }
+                  },
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^✖.*",
+                      "result": {
+                        "color": "#e66767",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^(vs previous 12 months|target)$/",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "center",
+        "wideLayout": true,
+        "text": {
+          "titleSize": 11,
+          "valueSize": 15
+        }
+      },
+      "transparent": true,
+      "id": 7
+    },
+    {
+      "type": "stat",
+      "title": "Forecast error (WAPE)",
+      "description": "Weighted absolute percentage error: the size of every forecast miss (hospital x medicine x month), added up without letting misses in opposite directions cancel, divided by actual use. Target: at most 10%",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "pharma_dwh"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 2,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pharma_dwh"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH r AS MATERIALIZED (\nWITH b AS (SELECT max(month_start) AS last FROM dwh.mv_hospital_service_monthly),\nc AS (SELECT round(100 * sum(abs_error_qty) / NULLIF(sum(actual_qty), 0), 2) AS v FROM dwh.mv_hospital_service_monthly, b WHERE hospital_name IN ($hospital) AND month_start > b.last - interval '12 months'),\np AS (SELECT round(100 * sum(abs_error_qty) / NULLIF(sum(actual_qty), 0), 2) AS v FROM dwh.mv_hospital_service_monthly, b WHERE hospital_name IN ($hospital) AND month_start > b.last - interval '24 months' AND month_start <= b.last - interval '12 months')\nSELECT to_char(c.v, 'FM990.0\"%\"') AS \"last 12 months\",\n       CASE WHEN p.v IS NULL OR p.v = 0 THEN 'no earlier data'\n            WHEN c.v = p.v THEN '= no change'\n            WHEN c.v > p.v THEN '▲ ' || to_char(abs(c.v - p.v), 'FM990.0') || ' pts' ELSE '▼ ' || to_char(abs(c.v - p.v), 'FM990.0') || ' pts' END AS \"vs previous 12 months\",\n       CASE WHEN c.v <= 10 THEN '✔ met: ≤ 10%' ELSE '✖ missed: ≤ 10%' END AS \"target\"\nFROM c, p\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Forecast error (WAPE)', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#1f4e78"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^last 12 months$/",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "wideLayout": true,
+        "text": {
+          "valueSize": 40
+        }
+      },
+      "id": 8
+    },
+    {
+      "type": "stat",
+      "title": "",
+      "description": "Weighted absolute percentage error: the size of every forecast miss (hospital x medicine x month), added up without letting misses in opposite directions cancel, divided by actual use. Target: at most 10%",
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Dashboard --"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 6,
+        "w": 4,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "datasource",
+            "uid": "-- Dashboard --"
+          },
+          "panelId": 8
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#6e7681"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "vs previous 12 months"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^▼.*",
+                      "result": {
+                        "color": "#0ca30c",
+                        "index": 0
+                      }
+                    }
+                  },
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^▲.*",
+                      "result": {
+                        "color": "#e66767",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "target"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^✔.*",
+                      "result": {
+                        "color": "#0ca30c",
+                        "index": 0
+                      }
+                    }
+                  },
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^✖.*",
+                      "result": {
+                        "color": "#e66767",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^(vs previous 12 months|target)$/",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "center",
+        "wideLayout": true,
+        "text": {
+          "titleSize": 11,
+          "valueSize": 15
+        }
+      },
+      "transparent": true,
+      "id": 9
+    },
+    {
+      "type": "stat",
+      "title": "Unfulfilled packs",
+      "description": "Hospital demand that could not be supplied. Target: 0, because every unfulfilled pack is a patient waiting",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "pharma_dwh"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 2,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pharma_dwh"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH r AS MATERIALIZED (\nWITH b AS (SELECT max(month_start) AS last FROM dwh.mv_hospital_service_monthly),\nc AS (SELECT sum(unfulfilled_qty) AS v FROM dwh.mv_hospital_service_monthly, b WHERE hospital_name IN ($hospital) AND month_start > b.last - interval '12 months'),\np AS (SELECT sum(unfulfilled_qty) AS v FROM dwh.mv_hospital_service_monthly, b WHERE hospital_name IN ($hospital) AND month_start > b.last - interval '24 months' AND month_start <= b.last - interval '12 months')\nSELECT to_char(c.v, 'FM999,999,990') AS \"last 12 months\",\n       CASE WHEN p.v IS NULL OR p.v = 0 THEN 'no earlier data'\n            WHEN c.v = p.v THEN '= no change'\n            WHEN c.v > p.v THEN '▲ ' || to_char(abs(100 * (c.v / p.v - 1)), 'FM9990.0') || '%' ELSE '▼ ' || to_char(abs(100 * (c.v / p.v - 1)), 'FM9990.0') || '%' END AS \"vs previous 12 months\",\n       CASE WHEN c.v = 0 THEN '✔ met: 0' ELSE '✖ missed: 0' END AS \"target\"\nFROM c, p\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Unfulfilled packs', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#1f4e78"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^last 12 months$/",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "wideLayout": true,
+        "text": {
+          "valueSize": 40
+        }
+      },
+      "id": 10
+    },
+    {
+      "type": "stat",
+      "title": "",
+      "description": "Hospital demand that could not be supplied. Target: 0, because every unfulfilled pack is a patient waiting",
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Dashboard --"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 6,
+        "w": 4,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "datasource",
+            "uid": "-- Dashboard --"
+          },
+          "panelId": 10
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#6e7681"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "vs previous 12 months"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^▼.*",
+                      "result": {
+                        "color": "#0ca30c",
+                        "index": 0
+                      }
+                    }
+                  },
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^▲.*",
+                      "result": {
+                        "color": "#e66767",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "target"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^✔.*",
+                      "result": {
+                        "color": "#0ca30c",
+                        "index": 0
+                      }
+                    }
+                  },
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^✖.*",
+                      "result": {
+                        "color": "#e66767",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^(vs previous 12 months|target)$/",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "center",
+        "wideLayout": true,
+        "text": {
+          "titleSize": 11,
+          "valueSize": 15
+        }
+      },
+      "transparent": true,
+      "id": 11
+    },
+    {
+      "type": "stat",
+      "title": "Cold-chain medicines among the 10 slowest sellers",
+      "description": "How many refrigerated (expensive, perishable) medicines are among the 10 slowest sellers. Target: 0, because these are the costliest expiry risks",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "pharma_dwh"
+      },
+      "gridPos": {
+        "x": 20,
+        "y": 2,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pharma_dwh"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH r AS MATERIALIZED (\nWITH b AS (SELECT max(month_start) AS last FROM dwh.mv_medicine_monthly),\nc AS (\nSELECT count(*) FILTER (WHERE z.cold) AS v FROM (\n  SELECT m.is_cold_chain AS cold, COALESCE(sum(s.units_sold), 0) AS packs\n  FROM dwh.dim_medicine m CROSS JOIN b\n  LEFT JOIN dwh.mv_medicine_monthly s ON s.medicine_id = m.medicine_id AND s.channel_name IN ($channel)\n       AND month_start > b.last - interval '12 months'\n  WHERE m.is_current GROUP BY m.medicine_id, m.is_cold_chain ORDER BY packs, m.medicine_id LIMIT 10) z, b),\np AS (\nSELECT count(*) FILTER (WHERE z.cold) AS v FROM (\n  SELECT m.is_cold_chain AS cold, COALESCE(sum(s.units_sold), 0) AS packs\n  FROM dwh.dim_medicine m CROSS JOIN b\n  LEFT JOIN dwh.mv_medicine_monthly s ON s.medicine_id = m.medicine_id AND s.channel_name IN ($channel)\n       AND month_start > b.last - interval '24 months' AND month_start <= b.last - interval '12 months'\n  WHERE m.is_current GROUP BY m.medicine_id, m.is_cold_chain ORDER BY packs, m.medicine_id LIMIT 10) z, b)\nSELECT to_char(c.v, 'FM990') AS \"last 12 months\",\n       CASE WHEN p.v IS NULL OR p.v = 0 THEN 'no earlier data'\n            WHEN c.v = p.v THEN '= no change'\n            WHEN c.v > p.v THEN '▲ ' || to_char(abs(c.v - p.v), 'FM990') ELSE '▼ ' || to_char(abs(c.v - p.v), 'FM990') END AS \"vs previous 12 months\",\n       CASE WHEN c.v = 0 THEN '✔ met: 0' ELSE '✖ missed: 0' END AS \"target\"\nFROM c, p\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Cold-chain medicines among the 10 slowest sellers', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#1f4e78"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^last 12 months$/",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "wideLayout": true,
+        "text": {
+          "valueSize": 40
+        }
+      },
+      "id": 12
+    },
+    {
+      "type": "stat",
+      "title": "",
+      "description": "How many refrigerated (expensive, perishable) medicines are among the 10 slowest sellers. Target: 0, because these are the costliest expiry risks",
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Dashboard --"
+      },
+      "gridPos": {
+        "x": 20,
+        "y": 6,
+        "w": 4,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "datasource",
+            "uid": "-- Dashboard --"
+          },
+          "panelId": 12
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#6e7681"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "vs previous 12 months"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^▼.*",
+                      "result": {
+                        "color": "#0ca30c",
+                        "index": 0
+                      }
+                    }
+                  },
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^▲.*",
+                      "result": {
+                        "color": "#e66767",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "target"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^✔.*",
+                      "result": {
+                        "color": "#0ca30c",
+                        "index": 0
+                      }
+                    }
+                  },
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^✖.*",
+                      "result": {
+                        "color": "#e66767",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^(vs previous 12 months|target)$/",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "center",
+        "wideLayout": true,
+        "text": {
+          "titleSize": 11,
+          "valueSize": 15
+        }
+      },
+      "transparent": true,
+      "id": 13
+    },
+    {
+      "type": "timeseries",
+      "title": "Monthly packs: forecast vs requested vs actual use",
+      "description": "Hospital packs per month (all in packs)",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "pharma_dwh"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 9,
+        "w": 8,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pharma_dwh"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "WITH r AS MATERIALIZED (\nSELECT month_start::timestamp AS time, m.metric, m.value FROM (\n  SELECT month_start, sum(forecast_qty) AS f, sum(requested_qty) AS r, sum(actual_qty) AS a\n  FROM dwh.mv_hospital_service_monthly WHERE hospital_name IN ($hospital) AND $__timeFilter(month_start) GROUP BY 1) x\nCROSS JOIN LATERAL (VALUES ('forecast', f), ('requested', r), ('actual use', a)) AS m(metric, value)\nORDER BY 1\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Monthly packs: forecast vs requested vs actual use', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "pointSize": 8,
+            "showPoints": "auto",
+            "spanNulls": true,
+            "axisSoftMin": 0,
+            "lineInterpolation": "linear"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 14
+    },
+    {
+      "type": "timeseries",
+      "title": "Monthly packs sold for selected medicines",
+      "description": "Pick medicines in the 'Medicine' dropdown",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "pharma_dwh"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 9,
+        "w": 8,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pharma_dwh"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "WITH r AS MATERIALIZED (\nSELECT s.month_start::timestamp AS time, m.medicine_name AS metric, sum(s.units_sold) AS value FROM dwh.mv_medicine_monthly s JOIN dwh.dim_medicine m ON m.medicine_id = s.medicine_id AND m.is_current\nWHERE s.channel_name IN ($channel) AND $__timeFilter(s.month_start) AND m.medicine_name IN ($medicine)\nGROUP BY 1, 2 ORDER BY 1\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Monthly packs sold for selected medicines', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "pointSize": 8,
+            "showPoints": "auto",
+            "spanNulls": true,
+            "axisSoftMin": 0,
+            "lineInterpolation": "linear"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 15
+    },
+    {
+      "type": "timeseries",
+      "title": "Monthly packs sold: cold-chain medicines",
+      "description": "One line per refrigerated medicine, to plan cold storage and stock for each. Note: the source file dates 22% of all sales on 1 Jan 2024 / 1 Jan 2025, so January jumps up",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "pharma_dwh"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 9,
+        "w": 8,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pharma_dwh"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "WITH r AS MATERIALIZED (\nSELECT s.month_start::timestamp AS time, m.medicine_name AS metric, sum(s.units_sold) AS value FROM dwh.mv_medicine_monthly s JOIN dwh.dim_medicine m ON m.medicine_id = s.medicine_id AND m.is_current\nWHERE s.channel_name IN ($channel) AND $__timeFilter(s.month_start) AND m.is_cold_chain\nGROUP BY 1, 2 ORDER BY 1\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Monthly packs sold: cold-chain medicines', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "pointSize": 8,
+            "showPoints": "auto",
+            "spanNulls": true,
+            "axisSoftMin": 0,
+            "lineInterpolation": "linear"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 16
+    },
+    {
+      "type": "barchart",
+      "title": "Unfulfilled packs by hospital",
+      "description": "Where the shortages happen",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "pharma_dwh"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 18,
+        "w": 12,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pharma_dwh"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH r AS MATERIALIZED (\nSELECT hospital_name AS hospital, sum(unfulfilled_qty) AS \"unfulfilled packs\" FROM dwh.mv_hospital_service_monthly WHERE hospital_name IN ($hospital) AND $__timeFilter(month_start)\nGROUP BY 1 ORDER BY 2 DESC\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Unfulfilled packs by hospital', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#e66767"
+          },
+          "custom": {
+            "fillOpacity": 85,
+            "lineWidth": 0,
+            "gradientMode": "none",
+            "axisGridShow": true,
+            "axisSoftMin": 0
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "xField": "hospital",
+        "showValue": "auto",
+        "stacking": "none",
+        "groupWidth": 0.7,
+        "barWidth": 0.85,
+        "barRadius": 0.1,
+        "legend": {
+          "showLegend": false,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "xTickLabelRotation": 0,
+        "xTickLabelSpacing": 0
+      },
+      "id": 17
+    },
+    {
+      "type": "barchart",
+      "title": "Stockout days by therapeutic class (top 10)",
+      "description": "Which kinds of medicine run out most",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "pharma_dwh"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 18,
+        "w": 12,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pharma_dwh"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH r AS MATERIALIZED (\nSELECT therapeutic_category AS class, sum(stockout_days) AS \"stockout days\" FROM dwh.mv_hospital_service_monthly WHERE hospital_name IN ($hospital) AND $__timeFilter(month_start)\nGROUP BY 1 HAVING sum(stockout_days) > 0 ORDER BY 2 DESC LIMIT 10\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Stockout days by therapeutic class (top 10)', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#d95926"
+          },
+          "custom": {
+            "fillOpacity": 85,
+            "lineWidth": 0,
+            "gradientMode": "none",
+            "axisGridShow": true,
+            "axisSoftMin": 0
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "xField": "class",
+        "showValue": "auto",
+        "stacking": "none",
+        "groupWidth": 0.7,
+        "barWidth": 0.85,
+        "barRadius": 0.1,
+        "legend": {
+          "showLegend": false,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "xTickLabelRotation": 0,
+        "xTickLabelSpacing": 0
+      },
+      "id": 18
+    },
+    {
+      "type": "barchart",
+      "title": "Top 10 fast-moving medicines (packs)",
+      "description": "Most packs sold in the selected period: need safety stock",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "pharma_dwh"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 28,
+        "w": 12,
+        "h": 11
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pharma_dwh"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH r AS MATERIALIZED (\nSELECT m.medicine_name AS medicine, COALESCE(m.therapeutic_category, 'Unknown') AS class,\n       CASE WHEN m.is_cold_chain THEN 'yes' ELSE 'no' END AS \"cold chain\",\n       COALESCE(sum(s.units_sold) FILTER (WHERE s.channel_name IN ($channel) AND $__timeFilter(s.month_start)), 0)\n           AS \"packs sold\"\nFROM dwh.dim_medicine m LEFT JOIN dwh.mv_medicine_monthly s ON s.medicine_id = m.medicine_id\nWHERE m.is_current AND ('$cold' = 'All' OR m.is_cold_chain = ('$cold' = 'Cold chain only'))\nGROUP BY 1, 2, 3 ORDER BY \"packs sold\" DESC, medicine LIMIT 10\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Top 10 fast-moving medicines (packs)', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#199e70"
+          },
+          "custom": {
+            "fillOpacity": 85,
+            "lineWidth": 0,
+            "gradientMode": "none",
+            "axisGridShow": true,
+            "axisSoftMin": 0
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "xField": "medicine",
+        "showValue": "auto",
+        "stacking": "none",
+        "groupWidth": 0.7,
+        "barWidth": 0.85,
+        "barRadius": 0.1,
+        "legend": {
+          "showLegend": false,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "xTickLabelRotation": 0,
+        "xTickLabelSpacing": 0
+      },
+      "id": 19
+    },
+    {
+      "type": "barchart",
+      "title": "Top 10 slow-moving medicines (packs)",
+      "description": "Fewest packs sold in the selected period: expiry risk",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "pharma_dwh"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 28,
+        "w": 12,
+        "h": 11
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pharma_dwh"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH r AS MATERIALIZED (\nSELECT m.medicine_name AS medicine, COALESCE(m.therapeutic_category, 'Unknown') AS class,\n       CASE WHEN m.is_cold_chain THEN 'yes' ELSE 'no' END AS \"cold chain\",\n       COALESCE(sum(s.units_sold) FILTER (WHERE s.channel_name IN ($channel) AND $__timeFilter(s.month_start)), 0)\n           AS \"packs sold\"\nFROM dwh.dim_medicine m LEFT JOIN dwh.mv_medicine_monthly s ON s.medicine_id = m.medicine_id\nWHERE m.is_current AND ('$cold' = 'All' OR m.is_cold_chain = ('$cold' = 'Cold chain only'))\nGROUP BY 1, 2, 3 ORDER BY \"packs sold\", medicine LIMIT 10\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Top 10 slow-moving medicines (packs)', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#d95926"
+          },
+          "custom": {
+            "fillOpacity": 85,
+            "lineWidth": 0,
+            "gradientMode": "none",
+            "axisGridShow": true,
+            "axisSoftMin": 0
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "xField": "medicine",
+        "showValue": "auto",
+        "stacking": "none",
+        "groupWidth": 0.7,
+        "barWidth": 0.85,
+        "barRadius": 0.1,
+        "legend": {
+          "showLegend": false,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "xTickLabelRotation": 0,
+        "xTickLabelSpacing": 0
+      },
+      "id": 20
+    },
+    {
+      "type": "row",
+      "title": "Details: hospital scorecard, velocity list, price history (click to open)",
+      "collapsed": true,
+      "panels": [
+        {
+          "type": "table",
+          "title": "Hospital scorecard",
+          "description": "One row per hospital: forecast quality, supply and shortages for the selected time range; the last two columns always compare the last 12 months with the 12 before",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pharma_dwh"
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 40,
+            "w": 24,
+            "h": 10
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "grafana-postgresql-datasource",
+                "uid": "pharma_dwh"
+              },
+              "editorMode": "code",
+              "rawQuery": true,
+              "format": "table",
+              "rawSql": "WITH r AS MATERIALIZED (\nWITH b AS (SELECT max(month_start) AS last FROM dwh.mv_hospital_service_monthly)\nSELECT hospital_name AS hospital, state,\n       sum(forecast_qty) FILTER (WHERE $__timeFilter(month_start)) AS forecast,\n       sum(requested_qty) FILTER (WHERE $__timeFilter(month_start)) AS requested,\n       sum(actual_qty) FILTER (WHERE $__timeFilter(month_start)) AS \"actual use\",\n       round(sum(requested_qty) FILTER (WHERE $__timeFilter(month_start)) / NULLIF(sum(forecast_qty) FILTER (WHERE $__timeFilter(month_start)), 0), 3) AS \"requested ÷ forecast\",\n       round(sum(actual_qty) FILTER (WHERE $__timeFilter(month_start)) / NULLIF(sum(forecast_qty) FILTER (WHERE $__timeFilter(month_start)), 0), 3) AS \"actual ÷ forecast\",\n       round(100 * sum(abs_error_qty) FILTER (WHERE $__timeFilter(month_start)) / NULLIF(sum(actual_qty) FILTER (WHERE $__timeFilter(month_start)), 0), 1) AS \"forecast error (WAPE) %\",\n       round(100 * sum(received_qty) FILTER (WHERE $__timeFilter(month_start)) / NULLIF(sum(approved_qty) FILTER (WHERE $__timeFilter(month_start)), 0), 1) AS \"received % of approved\",\n       sum(unfulfilled_qty) FILTER (WHERE $__timeFilter(month_start)) AS unfulfilled,\n       sum(stockout_days) FILTER (WHERE $__timeFilter(month_start)) AS \"stockout days\",\n       sum(unfulfilled_qty) FILTER (WHERE month_start > b.last - interval '12 months') AS \"unfulfilled, last 12 m\",\n       CASE WHEN sum(unfulfilled_qty) FILTER (WHERE month_start > b.last - interval '12 months') > COALESCE(sum(unfulfilled_qty) FILTER (WHERE month_start > b.last - interval '24 months' AND month_start <= b.last - interval '12 months'), 0) THEN '▲ worse'\n            WHEN sum(unfulfilled_qty) FILTER (WHERE month_start > b.last - interval '12 months') < sum(unfulfilled_qty) FILTER (WHERE month_start > b.last - interval '24 months' AND month_start <= b.last - interval '12 months') THEN '▼ better'\n            ELSE '= same' END AS \"vs previous 12 m\"\nFROM dwh.mv_hospital_service_monthly, b WHERE hospital_name IN ($hospital) GROUP BY 1, 2, b.last ORDER BY unfulfilled DESC, 1\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Hospital scorecard', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "align": "auto",
+                "cellOptions": {
+                  "type": "auto"
+                }
+              }
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "vs previous 12 m"
+                },
+                "properties": [
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "color-text"
+                    }
+                  },
+                  {
+                    "id": "mappings",
+                    "value": [
+                      {
+                        "type": "regex",
+                        "options": {
+                          "pattern": "^▲.*",
+                          "result": {
+                            "color": "#e66767",
+                            "index": 0
+                          }
+                        }
+                      },
+                      {
+                        "type": "regex",
+                        "options": {
+                          "pattern": "^▼.*",
+                          "result": {
+                            "color": "#0ca30c",
+                            "index": 1
+                          }
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          "options": {
+            "showHeader": true,
+            "cellHeight": "sm",
+            "footer": {
+              "show": false
+            }
+          },
+          "id": 22
+        },
+        {
+          "type": "table",
+          "title": "Velocity list: every medicine ranked",
+          "description": "Rank, class, cold-chain flag and monthly average; the bottom of this list is the expiry-risk watch list",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pharma_dwh"
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 50,
+            "w": 12,
+            "h": 11
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "grafana-postgresql-datasource",
+                "uid": "pharma_dwh"
+              },
+              "editorMode": "code",
+              "rawQuery": true,
+              "format": "table",
+              "rawSql": "WITH r AS MATERIALIZED (\nSELECT rank() OVER (ORDER BY \"packs sold\" DESC) AS rank, medicine, class, \"cold chain\", \"packs sold\",\n       round(\"packs sold\" / GREATEST(1, (SELECT count(DISTINCT month_start) FROM dwh.mv_medicine_monthly\n                                           WHERE $__timeFilter(month_start))), 1) AS \"avg packs / month\"\nFROM (\nSELECT m.medicine_name AS medicine, COALESCE(m.therapeutic_category, 'Unknown') AS class,\n       CASE WHEN m.is_cold_chain THEN 'yes' ELSE 'no' END AS \"cold chain\",\n       COALESCE(sum(s.units_sold) FILTER (WHERE s.channel_name IN ($channel) AND $__timeFilter(s.month_start)), 0)\n           AS \"packs sold\"\nFROM dwh.dim_medicine m LEFT JOIN dwh.mv_medicine_monthly s ON s.medicine_id = m.medicine_id\nWHERE m.is_current AND ('$cold' = 'All' OR m.is_cold_chain = ('$cold' = 'Cold chain only'))\nGROUP BY 1, 2, 3) v ORDER BY 1, 2\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Velocity list: every medicine ranked', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "align": "auto",
+                "cellOptions": {
+                  "type": "auto"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "showHeader": true,
+            "cellHeight": "sm",
+            "footer": {
+              "show": false
+            }
+          },
+          "id": 23
+        },
+        {
+          "type": "table",
+          "title": "Price changes (SCD Type 2 history)",
+          "description": "Medicines whose price changed: every version with its validity period. Empty until a data refresh changes prices",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pharma_dwh"
+          },
+          "gridPos": {
+            "x": 12,
+            "y": 50,
+            "w": 12,
+            "h": 11
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "grafana-postgresql-datasource",
+                "uid": "pharma_dwh"
+              },
+              "editorMode": "code",
+              "rawQuery": true,
+              "format": "table",
+              "rawSql": "WITH r AS MATERIALIZED (\nSELECT medicine_id, medicine_name AS medicine, version_no AS version, unit_price AS \"unit price\",\n       valid_from AS \"valid from\", valid_to AS \"valid to\", is_current AS current\nFROM dwh.dim_medicine\nWHERE medicine_id IN (SELECT medicine_id FROM dwh.dim_medicine GROUP BY 1 HAVING count(*) > 1)\nORDER BY medicine_id, version_no\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Price changes (SCD Type 2 history)', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "align": "auto",
+                "cellOptions": {
+                  "type": "auto"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "showHeader": true,
+            "cellHeight": "sm",
+            "footer": {
+              "show": false
+            }
+          },
+          "id": 24
+        }
+      ],
+      "gridPos": {
+        "x": 0,
+        "y": 39,
+        "w": 24,
+        "h": 1
+      },
+      "id": 21
+    }
+  ]
+}

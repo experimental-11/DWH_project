@@ -33,6 +33,10 @@ SOURCES = {
     "07_iot_streaming_data":         {"table": "iot_readings",          "pk": "SensorReadingID",        "date_col": None, "stream": True},
 }
 
+# the batch generator (DAG 01) only produces these files; the IoT stream (07) gets its own
+# streaming generator in the streaming phase (Phase 3), inside DAG 03
+BATCH_SOURCES = {key: spec for key, spec in SOURCES.items() if not spec.get("stream")}
+
 # ---- generator settings -------------------------------------------------------------
 GENERATOR = {
     "default_scale": 1.0,       # 1.0 => each batch = one average month of the file's history

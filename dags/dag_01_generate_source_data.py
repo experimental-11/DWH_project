@@ -1,7 +1,9 @@
 """DAG 01 - Data Oversampling Layer.
 
-Generates one new month of data for each of the 7 source files (one task per file),
-drops the delta files into the landing zones and logs the statistics.
+Generates one new month of data for each of the 6 BATCH source files (01-06, one task per file),
+drops the delta files into the batch landing zone and logs the statistics.
+The IoT file (07) is streaming data: it is not generated here but by its own streaming
+generator in DAG 03 (added in the streaming phase).
 Trigger it manually (play button) whenever you want a refresh; the pipeline DAG picks the
 files up automatically. Use "Trigger DAG w/ config" to change the scale, e.g. {"scale": 2}.
 """
@@ -10,7 +12,7 @@ from datetime import datetime
 from airflow import DAG
 from airflow.operators.python import PythonOperator
 
-from config import SOURCES
+from config import BATCH_SOURCES
 
 default_args = {"owner": "dwh-team", "retries": 1}
 
@@ -27,7 +29,7 @@ def _log_stats(**context):
     run_sql_file("01_schemas_and_audit.sql", context["run_id"])   # make sure audit tables exist
     ti = context["ti"]
     rows = []
-    for key in SOURCES:
+    for key in BATCH_SOURCES:
         s = ti.xcom_pull(task_ids=f"generate_{key}")
         if s:
             rows.append((context["run_id"], s["source"], s["rows_before"], s["rows_generated"],
@@ -44,7 +46,7 @@ def _log_stats(**context):
 
 with DAG(
     dag_id="01_generate_source_data",
-    description="Oversample + synthesize a new batch for each of the 7 source files",
+    description="Oversample + synthesize a new batch for each of the 6 batch source files (01-06)",
     start_date=datetime(2026, 11, 1),
     schedule=None,                 # manual trigger = controlled refreshes for the demo
     catchup=False,
@@ -60,10 +62,10 @@ with DAG(
             python_callable=_generate,
             op_kwargs={"source_key": key},
         )
-        for key in SOURCES
+        for key in BATCH_SOURCES
     }
     # master data first: new SKUs must exist before the sales batch can "launch" them
-    master = next(k for k, s in SOURCES.items() if s.get("master"))
+    master = next(k for k, s in BATCH_SOURCES.items() if s.get("master"))
     for key, task in tasks.items():
         if key != master:
             tasks[master] >> task
