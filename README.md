@@ -58,7 +58,7 @@ dim_sales_profile ┘  (transaction grain,         (conformed)    (periodic snap
 
 The file names must start with the prefixes `01_master_data` … `07_iot_streaming_data`.
 
-1. Copy all 7 original CSVs into **`data/source/`**. This is the "system of record", and the generator appends to it.
+1. Copy all 7 original CSVs into **`data/source/`**. This is the "system of record", and the generator appends to it. (The CSVs are in this repo as `data/dataset/original_dataset.zip`, because they are too large for GitHub; unzip it into `data/source/`. The months generated in the demo are in `data/dataset/generated_data_2026-01_to_2026-02.zip`, see `data/dataset/README.md`.)
 2. Copy them again into the landing zones. This triggers the first (historical) load:
    - files `01` … `06` → **`data/incoming/`**
    - file `07` → **`data/incoming_stream/`**
@@ -189,7 +189,7 @@ Dashboards 1–4 auto-refresh every 10 s. Dashboard 5 has no auto-refresh, so ea
 
 | Dashboard | Shows |
 |---|---|
-| BI 1 · Sales Performance | filters: channel, state, disease category. KPI cards (net revenue, gross margin %, packs sold, average selling price), monthly revenue and margin trends, channel split, revenue by state, top 10 medicines by revenue, gross profit by disease category, margin by channel (full price vs discounted), seasonality, promotions table |
+| BI 1 · Sales Performance | filters: channel, state, disease category. KPI cards (net revenue, gross margin %, packs sold, gross profit), monthly revenue and margin trends, channel split, revenue by state, top 10 medicines by revenue, gross profit by disease category, promotions table (margin colour-coded), seasonality |
 | BI 2 · Demand & Supply Risk | KPI cards (hospital demand, requested ÷ forecast, forecast accuracy, forecast error WAPE, unfulfilled packs, cold-chain slow movers), forecast vs requested vs actual trend, selected-medicine trend, monthly packs of each cold-chain medicine, unfulfilled packs by hospital, stockout days by class, top 10 fast / slow movers, hospital scorecard (with WAPE and 12-month unfulfilled change), velocity list, price history |
 
 Each KPI card shows the last 12 months of data in large print, with the change vs the 12 months before and whether its target is met underneath. Grafana uses the light (white) theme (`GF_USERS_DEFAULT_THEME=light` in `docker-compose.yml`). The BI panels read the summary tables `dwh.mv_sales_detail_monthly`, `mv_hospital_service_monthly` and `mv_medicine_monthly` (refreshed after every load), reload every minute, and log every fetch to `audit.query_log` (variant `bi_dashboard`).

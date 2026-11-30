@@ -1202,7 +1202,8 @@
         "defaults": {
           "unit": "short",
           "color": {
-            "mode": "palette-classic"
+            "mode": "fixed",
+            "fixedColor": "#257de0"
           },
           "custom": {
             "drawStyle": "line",
@@ -1215,7 +1216,53 @@
             "lineInterpolation": "linear"
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "forecast"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#257de0"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "requested"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#c98500"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "actual use"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#a3399a"
+                }
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "legend": {
@@ -1261,7 +1308,8 @@
         "defaults": {
           "unit": "short",
           "color": {
-            "mode": "palette-classic"
+            "mode": "shades",
+            "fixedColor": "#24367d"
           },
           "custom": {
             "drawStyle": "line",
@@ -1320,7 +1368,8 @@
         "defaults": {
           "unit": "short",
           "color": {
-            "mode": "palette-classic"
+            "mode": "fixed",
+            "fixedColor": "#257de0"
           },
           "custom": {
             "drawStyle": "line",
@@ -1333,7 +1382,53 @@
             "lineInterpolation": "linear"
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Insulin Aspart"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#0089a8"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Insulin Glargine"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#a0522d"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Semaglutide"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#6a4ce2"
+                }
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "legend": {
@@ -1446,7 +1541,7 @@
           "unit": "none",
           "color": {
             "mode": "fixed",
-            "fixedColor": "#d95926"
+            "fixedColor": "#5e3a1a"
           },
           "custom": {
             "fillOpacity": 85,
@@ -1512,7 +1607,7 @@
           "unit": "short",
           "color": {
             "mode": "fixed",
-            "fixedColor": "#199e70"
+            "fixedColor": "#8e7cc3"
           },
           "custom": {
             "fillOpacity": 85,
@@ -1578,7 +1673,7 @@
           "unit": "short",
           "color": {
             "mode": "fixed",
-            "fixedColor": "#d95926"
+            "fixedColor": "#5b2150"
           },
           "custom": {
             "fillOpacity": 85,

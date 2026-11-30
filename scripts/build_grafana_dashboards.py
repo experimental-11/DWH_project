@@ -31,7 +31,16 @@ BI_DIR = ROOT / "grafana/provisioning/dashboards/bi"
 DS = {"type": "grafana-postgresql-datasource", "uid": "pharma_dwh"}
 
 # categorical slots (validated reference palette, dark-surface steps - Grafana's default theme)
-BLUE, ORANGE, AQUA, YELLOW = "#3987e5", "#d95926", "#199e70", "#c98500"
+BLUE, ORANGE, PLUM, YELLOW = "#257de0", "#d95926", "#a3399a", "#c98500"
+AMBER = "#c98500"   # BI dashboards use amber instead of orange: orange looked too close to the status red
+# Extra BI colours: every chart in a BI dashboard gets its own colour so unrelated charts never look related.
+# Chosen by OKLab distance (all colours on a dashboard >= 10 apart, no greens/reds); multi-line sets pass the CVD checks.
+TEAL, SIENNA, VIOLET = "#0089a8", "#a0522d", "#6a4ce2"
+NAVY_DK, BROWN_DK, LAVENDER = "#24367d", "#5e3a1a", "#8e7cc3"
+PLUM_DK = "#5b2150"
+# Series colours carry identity only. Green and red are reserved for status (good / bad, target met / missed)
+# so a chart line can never be mistaken for "target met". Blue, amber and plum pass the colour-blind and
+# normal-vision separation checks as a set on the light (white) surface.
 GOOD, CRITICAL = "#0ca30c", "#e66767"   # status colours: success / failure only
 
 
@@ -88,11 +97,24 @@ def bar(title, desc, x, y, w, h, sql, x_field, unit="none", horizontal=True,
     return p
 
 
-def timeseries(title, desc, x, y, w, h, sql, unit="none", color=BLUE, draw="line", multi=False):
+def timeseries(title, desc, x, y, w, h, sql, unit="none", color=BLUE, draw="line", multi=False, colors=None,
+               shades=False):
+    """colors: {series name: colour} for a fixed colour per series; shades=True: shades of `color` (series
+    names unknown in advance); otherwise multi-series use Grafana's classic palette (engineering dashboards)."""
     p = _base(title, desc, "timeseries", x, y, w, h, sql, fmt="time_series")
+    if shades:
+        mode = {"mode": "shades", "fixedColor": color}
+    elif multi and not colors:
+        mode = {"mode": "palette-classic"}
+    else:
+        mode = {"mode": "fixed", "fixedColor": color}
+    p["fieldConfig"]["overrides"] = [
+        {"matcher": {"id": "byName", "options": name},
+         "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": c}}]}
+        for name, c in (colors or {}).items()]
     p["fieldConfig"]["defaults"] = {
         "unit": unit,
-        "color": {"mode": "palette-classic"} if multi else {"mode": "fixed", "fixedColor": color},
+        "color": mode,
         "custom": {"drawStyle": draw, "lineWidth": 2, "fillOpacity": 8 if draw == "line" else 80,
                    "pointSize": 8, "showPoints": "auto", "spanNulls": True,
                    "axisSoftMin": 0, "lineInterpolation": "linear"},
@@ -234,7 +256,7 @@ SELECT window_end AS time, events_per_sec AS "events/s"
 FROM audit.stream_metrics WHERE $__timeFilter(window_end) ORDER BY 1""", unit="short"),
     timeseries("End-to-end latency per micro-batch (s)", "Timestamp_db_commit - Timestamp_emit", 0, 16, 12, 8, """
 SELECT window_end AS time, avg_latency_s AS "latency s"
-FROM audit.stream_metrics WHERE $__timeFilter(window_end) ORDER BY 1""", unit="s", color=AQUA),
+FROM audit.stream_metrics WHERE $__timeFilter(window_end) ORDER BY 1""", unit="s", color=PLUM),
     timeseries("Malformed records per micro-batch", "Dropped rows per micro-batch", 0, 24, 12, 8, """
 SELECT window_end AS time, malformed_count AS "malformed"
 FROM audit.stream_metrics WHERE $__timeFilter(window_end) ORDER BY 1""", color=ORANGE, draw="bars"),
@@ -327,7 +349,7 @@ FROM audit.query_log WHERE $__timeFilter(started_at) GROUP BY 1, 2 ORDER BY 1"""
         "(slowest first). A long bar points to a panel that needs a summary table or index", 12, 14, 12, 10, """
 SELECT widget_name AS widget, round(avg(duration_ms), 1) AS "avg ms"
 FROM audit.query_log WHERE status = 'success' AND variant IN ('bi_dashboard', 'live_dashboard')
-GROUP BY widget_name ORDER BY 2 DESC LIMIT 25""", "widget", unit="ms", color_one=AQUA),
+GROUP BY widget_name ORDER BY 2 DESC LIMIT 25""", "widget", unit="ms", color_one=PLUM),
 ]
 
 
@@ -432,7 +454,7 @@ FROM dwh.q2_channel_by_therapeutic_class($q2_year)"""),
         "demand month), dim_medicine (controlled flag), dim_hospital (state)", 0, 28, 12, 10, """
 SELECT state, sum(requested_packs) AS "requested packs"
 FROM dwh.q3_controlled_requests_by_state('$quarter') GROUP BY state ORDER BY 2 DESC""", "state", unit="short",
-        color_one=AQUA),
+        color_one=PLUM),
     table("Q3 · Requested packs per state and controlled medicine ($quarter)", "requested / forecast > 1 means "
           "hospitals asked for more than they forecast", 12, 28, 12, 10, """
 SELECT state, medicine_name AS medicine, requested_packs AS "requested packs",
@@ -466,7 +488,7 @@ query = dashboard("pharma-query-layer", "5 · Analytical Query Layer", [
 # They read the materialized views built in sql/30_query_layer.sql; charts use the Grafana time picker
 # (default 2023-01-01 -> now, so every refresh that adds a month shows up automatically) and every
 # panel is wrapped in logged() so its fetches count towards the query metrics on dashboard 5.
-CHANNEL_COLORS = {"Retail Pharmacy": BLUE, "Hospital Pharmacy": ORANGE, "E-commerce": AQUA}
+CHANNEL_COLORS = {"Retail Pharmacy": BLUE, "Hospital Pharmacy": AMBER, "E-commerce": PLUM}
 BI_TIME = "2023-01-01T00:00:00.000Z"
 CHANNELS = "SELECT channel_name FROM dwh.dim_channel ORDER BY 1"
 HOSPITALS = "SELECT DISTINCT hospital_name FROM dwh.mv_hospital_service_monthly ORDER BY 1"
@@ -616,22 +638,22 @@ sales_bi = bi_dashboard("pharma-bi-sales", "BI 1 · Sales Performance: What We S
         f"WHERE {SW} AND {{win}}", "pct", True, (">=", 23.4, "≥ 23.4%")),
     kpi("Packs sold", "Units sold. Target: no decline against the previous 12 months", 12, 3, SD,
         f"SELECT sum(units_sold) AS v FROM {SD}, b WHERE {SW} AND {{win}}", "count", True, "no_decline"),
-    kpi("Average selling price (per pack)", "net revenue / packs sold. Together with packs sold it shows whether "
-        "revenue moved because of volume or price. No target: a higher price is not automatically good, because "
-        "it can cost volume", 18, 3, SD,
-        f"SELECT round(sum(net_revenue) / NULLIF(sum(units_sold), 0), 4) AS v FROM {SD}, b WHERE {SW} AND {{win}}",
-        "usd2", None),
+    kpi("Gross profit", "Money actually earned: net revenue minus the cost of the medicines sold. Target: no decline "
+        "against the previous 12 months", 18, 3, SD,
+        f"SELECT sum(gross_margin) AS v FROM {SD}, b WHERE {SW} AND {{win}}", "usd", True, "no_decline"),
     # 2. trends
     row("2 · Trends", 10),
     bi(timeseries, "Monthly net revenue by channel", "Net revenue per month for each sales channel", 0, 11, 12, 9, f"""
 SELECT month_start::timestamp AS time, channel_name AS metric, sum(net_revenue) AS value
-FROM {SD} WHERE {SF} GROUP BY 1, 2 ORDER BY 1""", unit="currencyUSD", multi=True),
+FROM {SD} WHERE {SF} GROUP BY 1, 2 ORDER BY 1""", unit="currencyUSD", multi=True, colors=CHANNEL_COLORS),
     bi(timeseries, "Monthly gross margin %: full price vs discounted", "Margin % per month for full-price and "
-       "discounted sales, each calculated from its total revenue and cost. The gap is the cost of discounting",
+       "discounted sales, each calculated from its total revenue and cost. The gap is the cost of discounting; it is "
+       "the same in every channel (use the Channel filter to check)",
        12, 11, 12, 9, f"""
 SELECT month_start::timestamp AS time, discount_flag AS metric,
        round(100 * sum(gross_margin) / NULLIF(sum(net_revenue), 0), 2) AS value
-FROM {SD} WHERE {SF} GROUP BY 1, 2 ORDER BY 1""", unit="percent", multi=True),
+FROM {SD} WHERE {SF} GROUP BY 1, 2 ORDER BY 1""", unit="percent", multi=True,
+       colors={"Full price": TEAL, "Discounted": SIENNA}),
     # 3. where revenue comes from
     row("3 · Where revenue comes from", 20),
     bi(pie, "Revenue split by channel", "Share of net revenue per channel", 0, 21, 6, 11, f"""
@@ -639,29 +661,34 @@ SELECT channel_name AS channel, sum(net_revenue) AS "net revenue" FROM {SD} WHER
        colors=CHANNEL_COLORS, unit="currencyUSD"),
     bi(bar, "Net revenue by state", "Where the sales come from (pharmacy location)", 6, 21, 9, 11, f"""
 SELECT state, sum(net_revenue) AS "net revenue" FROM {SD} WHERE {SF} GROUP BY state ORDER BY 2 DESC""",
-       "state", unit="currencyUSD"),
+       "state", unit="currencyUSD", color_one=VIOLET),
     bi(bar, "Top 10 medicines by revenue", "The products that bring in the most money (expensive medicines can be "
        "here even when they sell few packs)", 15, 21, 9, 11, f"""
 SELECT m.medicine_name AS medicine, sum(s.net_revenue) AS "net revenue"
 FROM {SD} s JOIN dwh.dim_medicine m ON m.medicine_id = s.medicine_id AND m.is_current
 WHERE s.channel_name IN ($channel) AND s.state IN ($state) AND s.disease_category IN ($disease)
   AND $__timeFilter(s.month_start) GROUP BY 1 ORDER BY 2 DESC LIMIT 10""", "medicine",
-       unit="currencyUSD", color_one=AQUA),
+       unit="currencyUSD", color_one=BROWN_DK),
     # 4. profitability
     row("4 · Profitability", 32),
     bi(bar, "Gross profit by disease category", "Gross profit (revenue minus cost) per disease area: where the "
        "profit comes from", 0, 33, 12, 10, f"""
 SELECT disease_category AS "disease category", sum(gross_margin) AS "gross profit"
-FROM {SD} WHERE {SF} GROUP BY 1 ORDER BY 2 DESC""", "disease category", unit="currencyUSD", color_one=AQUA),
-    bi(bar, "Gross margin % by channel: full price vs discounted", "Margin of each channel, split into full-price "
-       "and discounted sales: shows whether the channel or the discount changes margin", 12, 33, 12, 10, f"""
-SELECT channel_name AS channel,
-       round(100 * sum(gross_margin) FILTER (WHERE discount_flag = 'Full price')
-             / NULLIF(sum(net_revenue) FILTER (WHERE discount_flag = 'Full price'), 0), 1) AS "full price",
-       round(100 * sum(gross_margin) FILTER (WHERE discount_flag = 'Discounted')
-             / NULLIF(sum(net_revenue) FILTER (WHERE discount_flag = 'Discounted'), 0), 1) AS "discounted"
-FROM {SD} WHERE {SF} GROUP BY 1 ORDER BY 1""", "channel", unit="percent", horizontal=False,
-       colors={"full price": AQUA, "discounted": ORANGE}),
+FROM {SD} WHERE {SF} GROUP BY 1 ORDER BY 2 DESC""", "disease category", unit="currencyUSD", color_one=NAVY_DK),
+    bi(table, "Promotions: what each code costs", "One row per promotion code (None = full price): sales, revenue, "
+       "discount and the profit left. The margin % column runs from green (keeps most profit) to red (costs most)",
+       12, 33, 12, 10, f"""
+SELECT promotion_code AS promotion,
+       round(100 * sum(gross_margin) / NULLIF(sum(net_revenue), 0), 1) AS "margin %",
+       round(100 * sum(discount_amount) / NULLIF(sum(gross_amount), 0), 1) AS "discount %",
+       sum(discount_amount) AS "discount $", sum(net_revenue) AS "net revenue $", sum(txn_count) AS sales
+FROM {SD} WHERE {SF} GROUP BY 1 ORDER BY 2 DESC""",
+       overrides=[{"matcher": {"id": "byName", "options": "margin %"}, "properties": [
+           {"id": "color", "value": {"mode": "continuous-RdYlGr"}},
+           {"id": "min", "value": 15}, {"id": "max", "value": 25},
+           {"id": "custom.cellOptions", "value": {"type": "color-background", "mode": "gradient"}}]},
+           {"matcher": {"id": "byRegexp", "options": "^(discount \\$|net revenue \\$)$"},
+            "properties": [{"id": "unit", "value": "currencyUSD"}, {"id": "decimals", "value": 0}]}]),
     # 5. seasonality
     row("5 · Seasonality", 43),
     bi(bar, "Seasonality: average net revenue by calendar month", "Average revenue of each calendar month across "
@@ -670,17 +697,7 @@ FROM {SD} WHERE {SF} GROUP BY 1 ORDER BY 1""", "channel", unit="percent", horizo
 SELECT to_char(month_start, 'Mon') AS month, round(avg(rev), 0) AS "avg net revenue"
 FROM (SELECT month_start, sum(net_revenue) AS rev FROM {SD} WHERE {SF} GROUP BY 1) x
 GROUP BY to_char(month_start, 'Mon'), extract(month FROM month_start) ORDER BY extract(month FROM month_start)""",
-       "month", unit="currencyUSD", horizontal=False, color_one=YELLOW),
-    # details (collapsed)
-    collapsed_row("Details: promotions (click to open)", 53, [
-        bi(table, "Promotions: what each code costs", "Sales, revenue, discount and margin per promotion code",
-           0, 54, 24, 8, f"""
-SELECT promotion_code AS promotion, sum(txn_count) AS sales, sum(net_revenue) AS "net revenue $",
-       sum(discount_amount) AS "discount $",
-       round(100 * sum(discount_amount) / NULLIF(sum(gross_amount), 0), 1) AS "discount %",
-       round(100 * sum(gross_margin) / NULLIF(sum(net_revenue), 0), 1) AS "margin %"
-FROM {SD} WHERE {SF} GROUP BY 1 ORDER BY 3 DESC"""),
-    ]),
+       "month", unit="currencyUSD", horizontal=False, color_one=LAVENDER),
 ], variables=[variable("channel", "Channel", CHANNELS, multi=True),
               variable("state", "State", STATES, multi=True),
               variable("disease", "Disease category", DISEASES_BI, multi=True)])
@@ -741,32 +758,33 @@ SELECT month_start::timestamp AS time, m.metric, m.value FROM (
   SELECT month_start, sum(forecast_qty) AS f, sum(requested_qty) AS r, sum(actual_qty) AS a
   FROM {H} WHERE {HF} GROUP BY 1) x
 CROSS JOIN LATERAL (VALUES ('forecast', f), ('requested', r), ('actual use', a)) AS m(metric, value)
-ORDER BY 1""", unit="short", multi=True),
+ORDER BY 1""", unit="short", multi=True, colors={"forecast": BLUE, "requested": AMBER, "actual use": PLUM}),
     bi(timeseries, "Monthly packs sold for selected medicines", "Pick medicines in the 'Medicine' dropdown",
        8, 9, 8, 9, f"""
 SELECT s.month_start::timestamp AS time, m.medicine_name AS metric, sum(s.units_sold) AS value FROM {MM}
 WHERE s.channel_name IN ($channel) AND $__timeFilter(s.month_start) AND m.medicine_name IN ($medicine)
-GROUP BY 1, 2 ORDER BY 1""", unit="short", multi=True),
+GROUP BY 1, 2 ORDER BY 1""", unit="short", multi=True, shades=True, color=NAVY_DK),
     bi(timeseries, "Monthly packs sold: cold-chain medicines", "One line per refrigerated medicine, to plan cold "
        "storage and stock for each. Note: the source file dates 22% of all sales on 1 Jan 2024 / 1 Jan 2025, "
        "so January jumps up", 16, 9, 8, 9, f"""
 SELECT s.month_start::timestamp AS time, m.medicine_name AS metric, sum(s.units_sold) AS value FROM {MM}
 WHERE s.channel_name IN ($channel) AND $__timeFilter(s.month_start) AND m.is_cold_chain
-GROUP BY 1, 2 ORDER BY 1""", unit="short", multi=True),
+GROUP BY 1, 2 ORDER BY 1""", unit="short", multi=True,
+       colors={"Insulin Aspart": TEAL, "Insulin Glargine": SIENNA, "Semaglutide": VIOLET}),
     # breakdowns: hospital side
     bi(bar, "Unfulfilled packs by hospital", "Where the shortages happen", 0, 18, 12, 10, f"""
 SELECT hospital_name AS hospital, sum(unfulfilled_qty) AS "unfulfilled packs" FROM {H} WHERE {HF}
 GROUP BY 1 ORDER BY 2 DESC""", "hospital", unit="short", color_one=CRITICAL),
     bi(bar, "Stockout days by therapeutic class (top 10)", "Which kinds of medicine run out most", 12, 18, 12, 10, f"""
 SELECT therapeutic_category AS class, sum(stockout_days) AS "stockout days" FROM {H} WHERE {HF}
-GROUP BY 1 HAVING sum(stockout_days) > 0 ORDER BY 2 DESC LIMIT 10""", "class", color_one=ORANGE),
+GROUP BY 1 HAVING sum(stockout_days) > 0 ORDER BY 2 DESC LIMIT 10""", "class", color_one=BROWN_DK),
     # breakdowns: medicine side
     bi(bar, "Top 10 fast-moving medicines (packs)", "Most packs sold in the selected period: need safety stock",
        0, 28, 12, 11, RANKED + ' ORDER BY "packs sold" DESC, medicine LIMIT 10', "medicine", unit="short",
-       color_one=AQUA),
+       color_one=LAVENDER),
     bi(bar, "Top 10 slow-moving medicines (packs)", "Fewest packs sold in the selected period: expiry risk",
        12, 28, 12, 11, RANKED + ' ORDER BY "packs sold", medicine LIMIT 10', "medicine", unit="short",
-       color_one=ORANGE),
+       color_one=PLUM_DK),
     # details (collapsed)
     collapsed_row("Details: hospital scorecard, velocity list, price history (click to open)", 39, [
         bi(table, "Hospital scorecard", "One row per hospital: forecast quality, supply and shortages for the "
@@ -840,7 +858,7 @@ if __name__ == "__main__":
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     for old in OUT_DIR.glob("*.json"):          # removed / renamed dashboards disappear from Grafana
         old.unlink()
-    (OUT_DIR.parent / "dashboards.yml").write_text(PROVIDER)
+    (OUT_DIR.parent / "dashboards.yml").write_text(PROVIDER, newline="\n")
     for name, board in boards.items():
         (OUT_DIR / f"{name}.json").write_text(json.dumps(board, indent=2, ensure_ascii=False), encoding="utf-8")
     BI_DIR.mkdir(parents=True, exist_ok=True)

@@ -146,7 +146,7 @@
           "unit": "none",
           "color": {
             "mode": "fixed",
-            "fixedColor": "#3987e5"
+            "fixedColor": "#257de0"
           }
         },
         "overrides": []
@@ -199,7 +199,7 @@
           "unit": "short",
           "color": {
             "mode": "fixed",
-            "fixedColor": "#3987e5"
+            "fixedColor": "#257de0"
           }
         },
         "overrides": []
@@ -253,7 +253,7 @@
           "decimals": 1,
           "color": {
             "mode": "fixed",
-            "fixedColor": "#3987e5"
+            "fixedColor": "#257de0"
           }
         },
         "overrides": []
@@ -306,7 +306,7 @@
           "unit": "s",
           "color": {
             "mode": "fixed",
-            "fixedColor": "#3987e5"
+            "fixedColor": "#257de0"
           },
           "custom": {
             "fillOpacity": 85,
@@ -372,7 +372,7 @@
           "unit": "short",
           "color": {
             "mode": "fixed",
-            "fixedColor": "#3987e5"
+            "fixedColor": "#257de0"
           },
           "custom": {
             "fillOpacity": 85,

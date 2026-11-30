@@ -144,7 +144,7 @@
           "unit": "none",
           "color": {
             "mode": "fixed",
-            "fixedColor": "#3987e5"
+            "fixedColor": "#257de0"
           }
         },
         "overrides": []
@@ -197,7 +197,7 @@
           "unit": "none",
           "color": {
             "mode": "fixed",
-            "fixedColor": "#3987e5"
+            "fixedColor": "#257de0"
           }
         },
         "overrides": []
@@ -316,7 +316,7 @@
           "unit": "ms",
           "color": {
             "mode": "fixed",
-            "fixedColor": "#3987e5"
+            "fixedColor": "#257de0"
           },
           "custom": {
             "fillOpacity": 85,
@@ -352,7 +352,7 @@
                 "id": "color",
                 "value": {
                   "mode": "fixed",
-                  "fixedColor": "#3987e5"
+                  "fixedColor": "#257de0"
                 }
               }
             ]
@@ -472,7 +472,7 @@
           "unit": "ms",
           "color": {
             "mode": "fixed",
-            "fixedColor": "#199e70"
+            "fixedColor": "#a3399a"
           },
           "custom": {
             "fillOpacity": 85,
@@ -598,7 +598,7 @@
           "unit": "short",
           "color": {
             "mode": "fixed",
-            "fixedColor": "#3987e5"
+            "fixedColor": "#257de0"
           },
           "custom": {
             "fillOpacity": 85,
@@ -664,7 +664,7 @@
           "unit": "currencyUSD",
           "color": {
             "mode": "fixed",
-            "fixedColor": "#3987e5"
+            "fixedColor": "#257de0"
           },
           "custom": {
             "fillOpacity": 85,
@@ -685,7 +685,7 @@
                 "id": "color",
                 "value": {
                   "mode": "fixed",
-                  "fixedColor": "#3987e5"
+                  "fixedColor": "#257de0"
                 }
               }
             ]
@@ -808,7 +808,7 @@
           "unit": "short",
           "color": {
             "mode": "fixed",
-            "fixedColor": "#199e70"
+            "fixedColor": "#a3399a"
           },
           "custom": {
             "fillOpacity": 85,

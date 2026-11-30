@@ -19,6 +19,8 @@ data/**/*.csv
 data/source/.pending/
 data/**/*.zip
 !data/**/.gitkeep
+# ...except the zipped dataset for the submission (original files + generated months, each zip < 100 MB)
+!data/dataset/*.zip
 
 # Office lock / temp files
 ~$*
