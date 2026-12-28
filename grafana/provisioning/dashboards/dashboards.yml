@@ -16,3 +16,19 @@ providers:
     updateIntervalSeconds: 30
     options:
       path: /etc/grafana/provisioning/dashboards/bi
+  - name: pharma-phase2-bi
+    folder: "Pharma BI - Phase 2 Inventory"
+    type: file
+    disableDeletion: false
+    allowUiUpdates: true
+    updateIntervalSeconds: 30
+    options:
+      path: /etc/grafana/provisioning/dashboards/bi_phase2
+  - name: pharma-phase3-bi
+    folder: "Pharma BI - Phase 3 Cold Chain"
+    type: file
+    disableDeletion: false
+    allowUiUpdates: true
+    updateIntervalSeconds: 30
+    options:
+      path: /etc/grafana/provisioning/dashboards/bi_phase3

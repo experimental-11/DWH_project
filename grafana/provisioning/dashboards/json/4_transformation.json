@@ -40,7 +40,7 @@
       },
       "options": {
         "mode": "markdown",
-        "content": "**Transformation & dimensional modeling.** Staging views rename + type-cast the raw TEXT columns; then `dim_medicine` (**SCD Type 2**, price history), `dim_hospital` / `dim_location` / `dim_channel` (**SCD Type 1**), `dim_sales_profile` (**junk dimension**: payment x discount x order size x customer segment x payer x promotion) and `dim_date` (**role-playing**: sale date / demand month) are loaded, followed by `fact_sales` (**transaction fact**, partitioned by month, degenerate dimension `mfg_batch_id`) and `fact_hospital_demand` (**periodic snapshot**, hospital x medicine x month). Loads are incremental (watermarks); rows failing validation go to `audit.rejected_rows`."
+        "content": "**Transformation & dimensional modeling.** Staging views rename + type-cast the raw TEXT columns; then `dim_medicine` (**SCD Type 2**, price history), `dim_hospital` / `dim_location` / `dim_channel` (**SCD Type 1**), `dim_sales_profile` (**junk dimension**: payment x discount x order size x customer segment x payer x promotion) and `dim_date` (**role-playing**: sale date / demand month) are loaded, followed by `fact_sales` (**transaction fact**, partitioned by month, degenerate dimension `mfg_batch_id`) and `fact_hospital_demand` (**periodic snapshot**, hospital x medicine x month). **Phase 2** adds `fact_inventory_snapshot` (periodic snapshot, lot x day, partitioned by month), `fact_manufacturing_batch` (accumulating snapshot) and `fact_inbound_delivery` (transaction) with warehouse, storage zone (snowflaked), batch, plant (outrigger), carrier, expiry band and 3 junk dimensions; it reuses `dim_date` and `dim_medicine` (conformed). **Phase 3** (streamed every 2 minutes by DAG 03) adds `fact_sensor_reading` (transaction, partitioned by month, each reading checked against the medicines' allowed range), `fact_thermal_exposure_hourly` (aggregate, device x hour) and `fact_shipment_cold_chain` (accumulating snapshot per truck trip) with `dim_shipment`, `dim_device` and the junk `dim_alert_profile`. Loads are incremental (watermarks); rows failing validation go to `audit.rejected_rows`."
       },
       "id": 1
     },
@@ -68,7 +68,7 @@
           "editorMode": "code",
           "rawQuery": true,
           "format": "table",
-          "rawSql": "SELECT round(sum(duration_s), 1) AS seconds FROM audit.etl_step_log\nWHERE run_id = (SELECT run_id FROM audit.etl_step_log WHERE step_name = '20_load_fact_sales.sql' ORDER BY executed_at DESC LIMIT 1) AND step_name IN ('03_staging_views.sql','10_load_dim_medicine.sql','11_load_dim_hospital.sql','12_load_dim_sales_misc.sql','20_load_fact_sales.sql','21_load_fact_hospital_demand.sql')"
+          "rawSql": "SELECT round(sum(duration_s), 1) AS seconds FROM audit.etl_step_log\nWHERE run_id = (SELECT run_id FROM audit.etl_step_log WHERE step_name = '20_load_fact_sales.sql' ORDER BY executed_at DESC LIMIT 1) AND step_name IN ('03_staging_views.sql','10_load_dim_medicine.sql','11_load_dim_hospital.sql','12_load_dim_sales_misc.sql','20_load_fact_sales.sql','21_load_fact_hospital_demand.sql','07_p2_staging_views.sql','13_p2_load_dims.sql','22_p2_load_fact_manufacturing.sql','23_p2_load_fact_inbound_delivery.sql','24_p2_load_fact_inventory.sql')"
         }
       ],
       "fieldConfig": {
@@ -100,8 +100,8 @@
     },
     {
       "type": "stat",
-      "title": "Fact rows in the mart",
-      "description": "fact_sales + fact_hospital_demand",
+      "title": "Fact rows in the marts",
+      "description": "All 8 facts: sales, hospital demand (Phase 1) + inventory snapshot, manufacturing, inbound delivery (Phase 2) + sensor reading, hourly thermal exposure, shipment cold chain (Phase 3)",
       "datasource": {
         "type": "grafana-postgresql-datasource",
         "uid": "pharma_dwh"
@@ -122,7 +122,7 @@
           "editorMode": "code",
           "rawQuery": true,
           "format": "table",
-          "rawSql": "SELECT (SELECT count(*) FROM dwh.fact_sales) + (SELECT count(*) FROM dwh.fact_hospital_demand) AS rows"
+          "rawSql": "SELECT (SELECT count(*) FROM dwh.fact_sales) + (SELECT count(*) FROM dwh.fact_hospital_demand) + (SELECT count(*) FROM dwh.fact_inventory_snapshot) + (SELECT count(*) FROM dwh.fact_manufacturing_batch) + (SELECT count(*) FROM dwh.fact_inbound_delivery) + (SELECT count(*) FROM dwh.fact_sensor_reading) + (SELECT count(*) FROM dwh.fact_thermal_exposure_hourly) + (SELECT count(*) FROM dwh.fact_shipment_cold_chain) AS rows"
         }
       ],
       "fieldConfig": {
@@ -154,7 +154,7 @@
     {
       "type": "stat",
       "title": "Validation pass rate",
-      "description": "fact rows / (fact rows + rejected rows) x 100 for the two SDI facts",
+      "description": "fact rows / (fact rows + rejected rows) x 100 for all 8 facts",
       "datasource": {
         "type": "grafana-postgresql-datasource",
         "uid": "pharma_dwh"
@@ -175,7 +175,7 @@
           "editorMode": "code",
           "rawQuery": true,
           "format": "table",
-          "rawSql": "WITH r AS (SELECT count(*) n FROM audit.rejected_rows\n           WHERE source_table IN ('staging.pharmacy_sales', 'staging.hospital_demand')),\n     f AS (SELECT (SELECT count(*) FROM dwh.fact_sales) + (SELECT count(*) FROM dwh.fact_hospital_demand) n)\nSELECT round(100.0 * f.n / NULLIF(f.n + r.n, 0), 2) AS \"pass rate\" FROM f, r"
+          "rawSql": "WITH r AS (SELECT count(*) n FROM audit.rejected_rows),\n     f AS (SELECT (SELECT count(*) FROM dwh.fact_sales) + (SELECT count(*) FROM dwh.fact_hospital_demand) + (SELECT count(*) FROM dwh.fact_inventory_snapshot) + (SELECT count(*) FROM dwh.fact_manufacturing_batch) + (SELECT count(*) FROM dwh.fact_inbound_delivery) + (SELECT count(*) FROM dwh.fact_sensor_reading) + (SELECT count(*) FROM dwh.fact_thermal_exposure_hourly) + (SELECT count(*) FROM dwh.fact_shipment_cold_chain) n)\nSELECT round(100.0 * f.n / NULLIF(f.n + r.n, 0), 2) AS \"pass rate\" FROM f, r"
         }
       ],
       "fieldConfig": {
@@ -298,7 +298,7 @@
           "editorMode": "code",
           "rawQuery": true,
           "format": "table",
-          "rawSql": "SELECT step_name AS step, round(duration_s, 2) AS seconds FROM audit.etl_step_log\nWHERE run_id = (SELECT run_id FROM audit.etl_step_log WHERE step_name = '20_load_fact_sales.sql' ORDER BY executed_at DESC LIMIT 1) AND step_name IN ('03_staging_views.sql','10_load_dim_medicine.sql','11_load_dim_hospital.sql','12_load_dim_sales_misc.sql','20_load_fact_sales.sql','21_load_fact_hospital_demand.sql') ORDER BY executed_at"
+          "rawSql": "SELECT step_name AS step, round(duration_s, 2) AS seconds FROM audit.etl_step_log\nWHERE run_id = (SELECT run_id FROM audit.etl_step_log WHERE step_name = '20_load_fact_sales.sql' ORDER BY executed_at DESC LIMIT 1) AND step_name IN ('03_staging_views.sql','10_load_dim_medicine.sql','11_load_dim_hospital.sql','12_load_dim_sales_misc.sql','20_load_fact_sales.sql','21_load_fact_hospital_demand.sql','07_p2_staging_views.sql','13_p2_load_dims.sql','22_p2_load_fact_manufacturing.sql','23_p2_load_fact_inbound_delivery.sql','24_p2_load_fact_inventory.sql') ORDER BY executed_at"
         }
       ],
       "fieldConfig": {
@@ -364,7 +364,7 @@
           "editorMode": "code",
           "rawQuery": true,
           "format": "table",
-          "rawSql": "SELECT t AS \"table\", n AS rows FROM (\n  SELECT 'fact_sales' t, count(*) n FROM dwh.fact_sales UNION ALL\n  SELECT 'fact_hospital_demand', count(*) FROM dwh.fact_hospital_demand UNION ALL\n  SELECT 'dim_medicine', count(*) FROM dwh.dim_medicine UNION ALL\n  SELECT 'dim_location', count(*) FROM dwh.dim_location UNION ALL\n  SELECT 'dim_sales_profile (junk)', count(*) FROM dwh.dim_sales_profile UNION ALL\n  SELECT 'dim_hospital', count(*) FROM dwh.dim_hospital UNION ALL\n  SELECT 'dim_channel', count(*) FROM dwh.dim_channel) x ORDER BY n DESC"
+          "rawSql": "SELECT t AS \"table\", n AS rows FROM (\n  SELECT 'fact_sales' t, count(*) n FROM dwh.fact_sales UNION ALL\n  SELECT 'fact_hospital_demand', count(*) FROM dwh.fact_hospital_demand UNION ALL\n  SELECT 'dim_medicine', count(*) FROM dwh.dim_medicine UNION ALL\n  SELECT 'dim_location', count(*) FROM dwh.dim_location UNION ALL\n  SELECT 'dim_sales_profile (junk)', count(*) FROM dwh.dim_sales_profile UNION ALL\n  SELECT 'dim_hospital', count(*) FROM dwh.dim_hospital UNION ALL\n  SELECT 'dim_channel', count(*) FROM dwh.dim_channel UNION ALL\n  SELECT 'fact_inventory_snapshot (P2)', count(*) FROM dwh.fact_inventory_snapshot UNION ALL\n  SELECT 'fact_inbound_delivery (P2)', count(*) FROM dwh.fact_inbound_delivery UNION ALL\n  SELECT 'fact_manufacturing_batch (P2)', count(*) FROM dwh.fact_manufacturing_batch UNION ALL\n  SELECT 'dim_batch (P2)', count(*) FROM dwh.dim_batch UNION ALL\n  SELECT 'dim_storage_zone (P2)', count(*) FROM dwh.dim_storage_zone UNION ALL\n  SELECT 'dim_warehouse (P2)', count(*) FROM dwh.dim_warehouse UNION ALL\n  SELECT 'dim_plant (P2)', count(*) FROM dwh.dim_plant UNION ALL\n  SELECT 'dim_carrier (P2)', count(*) FROM dwh.dim_carrier UNION ALL\n  SELECT 'junk dims (P2)', (SELECT count(*) FROM dwh.dim_inventory_profile) + (SELECT count(*) FROM dwh.dim_production_profile)\n                            + (SELECT count(*) FROM dwh.dim_delivery_profile) UNION ALL\n  SELECT 'fact_sensor_reading (P3)', count(*) FROM dwh.fact_sensor_reading UNION ALL\n  SELECT 'fact_thermal_exposure_hourly (P3)', count(*) FROM dwh.fact_thermal_exposure_hourly UNION ALL\n  SELECT 'fact_shipment_cold_chain (P3)', count(*) FROM dwh.fact_shipment_cold_chain UNION ALL\n  SELECT 'dim_shipment (P3)', count(*) FROM dwh.dim_shipment UNION ALL\n  SELECT 'dim_device (P3)', count(*) FROM dwh.dim_device UNION ALL\n  SELECT 'dim_alert_profile (P3 junk)', count(*) FROM dwh.dim_alert_profile) x ORDER BY n DESC"
         }
       ],
       "fieldConfig": {
@@ -618,7 +618,7 @@
           "editorMode": "code",
           "rawQuery": true,
           "format": "time_series",
-          "rawSql": "SELECT executed_at AS time, step_name AS metric, duration_s AS value FROM audit.etl_step_log\nWHERE step_name IN ('03_staging_views.sql','10_load_dim_medicine.sql','11_load_dim_hospital.sql','12_load_dim_sales_misc.sql','20_load_fact_sales.sql','21_load_fact_hospital_demand.sql') AND $__timeFilter(executed_at) ORDER BY 1"
+          "rawSql": "SELECT executed_at AS time, step_name AS metric, duration_s AS value FROM audit.etl_step_log\nWHERE step_name IN ('03_staging_views.sql','10_load_dim_medicine.sql','11_load_dim_hospital.sql','12_load_dim_sales_misc.sql','20_load_fact_sales.sql','21_load_fact_hospital_demand.sql','07_p2_staging_views.sql','13_p2_load_dims.sql','22_p2_load_fact_manufacturing.sql','23_p2_load_fact_inbound_delivery.sql','24_p2_load_fact_inventory.sql') AND $__timeFilter(executed_at) ORDER BY 1"
         }
       ],
       "fieldConfig": {
@@ -652,6 +652,72 @@
         }
       },
       "id": 12
+    },
+    {
+      "type": "barchart",
+      "title": "Phase 3 streaming micro-batch: duration per step (latest run, s)",
+      "description": "DAG 03 runs every 2 minutes: build the sensor staging view, load the shipment / device / alert dimensions, the 3 cold-chain facts, then refresh the 2 summary tables",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "pharma_dwh"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 41,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pharma_dwh"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT step_name AS step, round(duration_s, 2) AS seconds FROM audit.etl_step_log\nWHERE run_id = (SELECT run_id FROM audit.etl_step_log WHERE step_name = '25_p3_load_fact_sensor_reading.sql' ORDER BY executed_at DESC LIMIT 1) AND step_name IN ('08_p3_staging_views.sql','14_p3_load_dims.sql','25_p3_load_fact_sensor_reading.sql','26_p3_load_fact_thermal_hourly.sql','27_p3_load_fact_shipment_cold_chain.sql','32_p3_query_layer.sql','33_p3_refresh_materialized_views.sql') ORDER BY executed_at"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#0089a8"
+          },
+          "custom": {
+            "fillOpacity": 85,
+            "lineWidth": 0,
+            "gradientMode": "none",
+            "axisGridShow": true,
+            "axisSoftMin": 0
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "xField": "step",
+        "showValue": "auto",
+        "stacking": "none",
+        "groupWidth": 0.7,
+        "barWidth": 0.85,
+        "barRadius": 0.1,
+        "legend": {
+          "showLegend": false,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "xTickLabelRotation": 0,
+        "xTickLabelSpacing": 0
+      },
+      "id": 13
     }
   ]
 }

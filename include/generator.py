@@ -19,6 +19,9 @@ Method (write this up in the 1-2 page PDF):
     template (each hospital x medicine combination appears once). Quantity columns (*Packs)
     get a per-row demand-level factor ~N(1, 0.07), and the forecast gets an extra independent
     error ~N(1, 0.05), so forecast vs actual moves from month to month.
+  * Supply-chain files 02 (manufacturing), 03 (deliveries) and 04 (warehouse) are SIMULATED as one
+    connected flow instead (include/supply_sim.py): new batches with new batch numbers -> their
+    deliveries -> warehouse lots rolled forward day by day (yesterday's closing = today's opening).
   * Master data: a few new SKUs + price changes on existing SKUs (exercises SCD Type 2).
     New SKUs "launch" in sales: in the next sales batch, a share of the parent medicine's
     rows (the SKU they were cloned from, same GTIN14) is relabelled to the new SKU.
@@ -387,7 +390,7 @@ def generate_source(key: str, scale: float | None = None, seed: int | None = Non
 
     stamp = datetime.now().strftime("%Y%m%dT%H%M%S")
     out_dir = STREAM_DIR if spec.get("stream") else INCOMING_DIR
-    out_path = out_dir / f"{key}__batch_{stamp}.csv"
+    out_path = out_dir / f"{key}__{'stream' if spec.get('stream') else 'batch'}_{stamp}.csv"
     plan = {"source_path": str(src_path), "output_path": str(out_path), "delta_file": str(work / f"{tag}.delta.csv")}
 
     if spec.get("master"):
@@ -396,7 +399,14 @@ def generate_source(key: str, scale: float | None = None, seed: int | None = Non
         plan.update(mode="replace", new_source=str(work / f"{tag}.source.csv"))
         _write_atomic(Path(plan["new_source"]), full.to_csv(index=False).encode("utf-8"))
     else:
-        batch, info = _generate_transactions(key, spec, df, rng, scale)
+        if spec.get("stream"):                         # 07: live sensor readings (DAG 04)
+            from sensor_sim import simulate_stream
+            batch, info = simulate_stream(df, rng, scale)
+        elif spec.get("sim"):                          # 02/03/04: connected supply chain, simulated
+            from supply_sim import simulate
+            batch, info = simulate(key, df, rng, scale)
+        else:
+            batch, info = _generate_transactions(key, spec, df, rng, scale)
         pk0 = spec["pk"] if isinstance(spec["pk"], str) else spec["pk"][0]
         batch, n_bad = _inject_bad_rows(batch, pk0, info.get("date_col"), rng, GENERATOR["bad_row_ratio"])
         size = src_path.stat().st_size

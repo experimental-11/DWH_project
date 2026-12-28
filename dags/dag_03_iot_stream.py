@@ -1,27 +1,41 @@
-"""DAG 03 - Streaming ingestion of IoT sensor readings (micro-batches every 2 minutes).
+"""DAG 03 - Phase 3 pipeline: IoT streaming + End-to-End Traceability & Cold Chain Performance mart.
 
-Files dropped in data/incoming_stream/ are replayed as a stream into staging.iot_readings;
-throughput, latency and malformed counts go to audit.stream_metrics.
-(The IoT data mart itself is Phase 3 - here we only ingest and measure.)
-The batch generator (DAG 01) no longer produces IoT data; a streaming generator that emits
-small batches of readings every tick will be added here in the streaming phase.
+Runs every 2 minutes (micro-batch):
+  setup / create_phase3_schema : schemas, audit tables and the Phase 3 tables (idempotent)
+  wait_for_stream_files        : file watcher on data/incoming_stream/ (skips quietly if nothing landed)
+  stream_micro_batches         : streams the files into staging.iot_readings in micro-batches and records
+                                 throughput, latency and malformed rows (audit.stream_metrics)
+  transform_phase3             : cleaned IoT view -> shipment (truck trip), device, alert-profile dimensions
+                                 -> sensor-reading fact (dynamic range validation against the medicines'
+                                 allowed temperatures) -> hourly thermal-exposure fact -> shipment cold-chain
+                                 fact (with OTIF and freight cost from Phase 2 deliveries)
+  query_layer_phase3           : indexes and summary tables (daily cold chain, batch traceability) -> refresh
+
+The transform also runs when no new sensor file arrived (trigger rule "none failed"), so new deliveries loaded
+by DAG 02 appear in the shipment and traceability tables within 2 minutes.
+New readings are produced by the streaming generator DAG 04 (04_iot_sensor_simulator).
 """
 from datetime import datetime, timedelta
 
 from airflow import DAG
 from airflow.operators.python import PythonOperator
 from airflow.sensors.python import PythonSensor
+from airflow.utils.task_group import TaskGroup
+from airflow.utils.trigger_rule import TriggerRule
+
+
+def sql_task(filename):
+    def _run(**context):
+        from db import run_sql_file
+        secs = run_sql_file(filename, context["run_id"])
+        print(f"{filename} finished in {secs:.2f}s")
+    return _run
 
 
 def _waiting():
     from config import STREAM_DIR
     from ingestion import files_waiting
     return files_waiting(str(STREAM_DIR))
-
-
-def _setup(**context):
-    from db import run_sql_file
-    run_sql_file("01_schemas_and_audit.sql", context["run_id"])
 
 
 def _stream(**context):
@@ -31,16 +45,36 @@ def _stream(**context):
 
 with DAG(
     dag_id="03_iot_stream_ingestion",
-    description="Micro-batch streaming of IoT sensor readings into staging",
+    description="Phase 3: micro-batch IoT streaming -> traceability & cold-chain mart (every 2 minutes)",
     start_date=datetime(2026, 11, 1),
     schedule="*/2 * * * *",
     catchup=False,
     max_active_runs=1,
     default_args={"owner": "dwh-team", "retries": 1, "retry_delay": timedelta(seconds=20)},
-    tags=["phase1", "streaming"],
+    tags=["phase3", "streaming", "cold-chain"],
 ) as dag:
-    setup = PythonOperator(task_id="setup_schemas", python_callable=_setup)
+    setup = PythonOperator(task_id="setup_schemas", python_callable=sql_task("01_schemas_and_audit.sql"))
+    ddl3 = PythonOperator(task_id="create_phase3_schema", python_callable=sql_task("06_p3_ddl.sql"))
     wait = PythonSensor(task_id="wait_for_stream_files", python_callable=_waiting,
                         poke_interval=15, timeout=100, mode="reschedule", soft_fail=True)
     stream = PythonOperator(task_id="stream_micro_batches", python_callable=_stream)
-    setup >> wait >> stream
+
+    with TaskGroup("transform_phase3") as transform_phase3:
+        views3 = PythonOperator(task_id="build_iot_staging_view", python_callable=sql_task("08_p3_staging_views.sql"),
+                                trigger_rule=TriggerRule.NONE_FAILED)
+        dims3 = PythonOperator(task_id="load_shipment_device_alert_dims", python_callable=sql_task("14_p3_load_dims.sql"))
+        f_read = PythonOperator(task_id="load_fact_sensor_reading",
+                                python_callable=sql_task("25_p3_load_fact_sensor_reading.sql"))
+        f_hour = PythonOperator(task_id="load_fact_thermal_exposure_hourly",
+                                python_callable=sql_task("26_p3_load_fact_thermal_hourly.sql"))
+        f_ship = PythonOperator(task_id="load_fact_shipment_cold_chain",
+                                python_callable=sql_task("27_p3_load_fact_shipment_cold_chain.sql"))
+        views3 >> dims3 >> f_read >> f_hour >> f_ship
+
+    with TaskGroup("query_layer_phase3") as query_layer_phase3:
+        build3 = PythonOperator(task_id="build_phase3_indexes_and_mvs", python_callable=sql_task("32_p3_query_layer.sql"))
+        refresh3 = PythonOperator(task_id="refresh_phase3_materialized_views",
+                                  python_callable=sql_task("33_p3_refresh_materialized_views.sql"))
+        build3 >> refresh3
+
+    setup >> ddl3 >> wait >> stream >> transform_phase3 >> query_layer_phase3

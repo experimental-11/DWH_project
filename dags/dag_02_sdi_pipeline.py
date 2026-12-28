@@ -1,8 +1,10 @@
-"""DAG 02 - Phase 1 Sales & Demand Intelligence pipeline (up to the query layer).
+"""DAG 02 - Main pipeline: Phase 1 Sales & Demand Intelligence + Phase 2 Inventory, Expiry & Replenishment.
 
   setup        : create/upgrade schemas & tables (idempotent)
   ingestion    : file watcher (sensor) -> COPY every landed CSV into staging (ODS)
   transform    : mapping views -> dimensions (SCD1, SCD2, junk) -> facts (with validation)
+  transform_phase2: manufacturing / delivery / warehouse views -> plant, warehouse, zone, batch,
+                 carrier and junk dimensions -> manufacturing, delivery and inventory-snapshot facts
   query_layer  : indexes / partitions / materialized views -> refresh
   observability: storage metrics + query benchmarks for the DE dashboards
 
@@ -52,7 +54,7 @@ def _bench(**context):
 
 with DAG(
     dag_id="02_sdi_pipeline",
-    description="Phase 1: ingest -> staging -> star schema -> query layer (Postgres)",
+    description="Phase 1 (sales & demand) + Phase 2 (inventory, expiry & replenishment): ingest -> staging -> star schemas -> query layer",
     start_date=datetime(2026, 11, 1),
     schedule="*/5 * * * *",
     catchup=False,
@@ -63,6 +65,7 @@ with DAG(
 
     setup = PythonOperator(task_id="setup_schemas", python_callable=sql_task("01_schemas_and_audit.sql"))
     ddl = PythonOperator(task_id="create_star_schema", python_callable=sql_task("02_dwh_ddl.sql"))
+    ddl2 = PythonOperator(task_id="create_phase2_schema", python_callable=sql_task("05_p2_ddl.sql"))
 
     with TaskGroup("ingestion") as ingestion:
         wait = PythonSensor(
@@ -87,6 +90,18 @@ with DAG(
         [dim_misc, dim_hosp] >> f_sales          # fact_sales also looks up dim_hospital
         dim_hosp >> f_demand
 
+    with TaskGroup("transform_phase2") as transform_phase2:
+        views2 = PythonOperator(task_id="build_phase2_staging_views", python_callable=sql_task("07_p2_staging_views.sql"))
+        dims2 = PythonOperator(task_id="load_plant_warehouse_zone_batch_carrier",
+                               python_callable=sql_task("13_p2_load_dims.sql"))
+        f_mfg = PythonOperator(task_id="load_fact_manufacturing_batch",
+                               python_callable=sql_task("22_p2_load_fact_manufacturing.sql"))
+        f_dlv = PythonOperator(task_id="load_fact_inbound_delivery",
+                               python_callable=sql_task("23_p2_load_fact_inbound_delivery.sql"))
+        f_inv = PythonOperator(task_id="load_fact_inventory_snapshot",
+                               python_callable=sql_task("24_p2_load_fact_inventory.sql"))
+        views2 >> dims2 >> [f_mfg, f_dlv] >> f_inv
+
     with TaskGroup("query_layer") as query_layer:
         build = PythonOperator(task_id="build_indexes_and_mvs", python_callable=sql_task("30_query_layer.sql"))
         refresh = PythonOperator(task_id="refresh_materialized_views",
@@ -97,4 +112,5 @@ with DAG(
         PythonOperator(task_id="capture_storage_metrics", python_callable=_storage)
         PythonOperator(task_id="benchmark_dashboard_queries", python_callable=_bench)
 
-    setup >> ddl >> ingestion >> transform >> query_layer >> observability
+    # Phase 2 runs after Phase 1: it shares dim_date and dim_medicine (conformed dimensions)
+    setup >> ddl >> ddl2 >> ingestion >> transform >> transform_phase2 >> query_layer >> observability

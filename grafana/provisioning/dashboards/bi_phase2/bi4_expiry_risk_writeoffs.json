@@ -1,0 +1,2061 @@
+{
+  "uid": "pharma-bi-expiry",
+  "title": "BI 4 · Expiry Risk & Write-offs",
+  "tags": [
+    "phase2",
+    "pharma",
+    "bi",
+    "inventory"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": true,
+  "graphTooltip": 1,
+  "refresh": "1m",
+  "time": {
+    "from": "2023-01-01T00:00:00.000Z",
+    "to": "now"
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "warehouse",
+        "label": "Warehouse",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "pharma_dwh"
+        },
+        "query": "SELECT warehouse_name FROM dwh.dim_warehouse ORDER BY 1",
+        "definition": "SELECT warehouse_name FROM dwh.dim_warehouse ORDER BY 1",
+        "refresh": 1,
+        "sort": 0,
+        "multi": true,
+        "includeAll": true,
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "hide": 0
+      },
+      {
+        "name": "cold",
+        "label": "Cold chain",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "pharma_dwh"
+        },
+        "query": "SELECT 'All' UNION ALL SELECT 'Cold chain only' UNION ALL SELECT 'Not cold chain'",
+        "definition": "SELECT 'All' UNION ALL SELECT 'Cold chain only' UNION ALL SELECT 'Not cold chain'",
+        "refresh": 1,
+        "sort": 0,
+        "multi": false,
+        "includeAll": false,
+        "current": {},
+        "hide": 0
+      },
+      {
+        "name": "last_loaded",
+        "label": "Last loaded",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "pharma_dwh"
+        },
+        "query": "SELECT to_char(max(finished_at) AT TIME ZONE 'UTC', 'DD Mon YYYY HH24:MI') || ' UTC  ·  stock data up to '\n       || to_char((SELECT max(snapshot_date) FROM dwh.mv_inventory_daily), 'DD Mon YYYY')\nFROM audit.batch_load_log WHERE status = 'success'",
+        "definition": "SELECT to_char(max(finished_at) AT TIME ZONE 'UTC', 'DD Mon YYYY HH24:MI') || ' UTC  ·  stock data up to '\n       || to_char((SELECT max(snapshot_date) FROM dwh.mv_inventory_daily), 'DD Mon YYYY')\nFROM audit.batch_load_log WHERE status = 'success'",
+        "refresh": 2,
+        "sort": 0,
+        "multi": false,
+        "includeAll": false,
+        "current": {},
+        "hide": 2,
+        "skipUrlSync": true
+      }
+    ]
+  },
+  "timepicker": {
+    "refresh_intervals": [
+      "5s",
+      "10s",
+      "30s",
+      "1m",
+      "5m"
+    ]
+  },
+  "panels": [
+    {
+      "type": "text",
+      "title": "",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 4
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "Last loaded: ${last_loaded}\n\n### **BI 4 · Expiry Risk & Write-offs**\n\n##### How much stock is about to expire, where is it, and how much are we losing to expiry and damage?"
+      },
+      "transparent": true,
+      "id": 1
+    },
+    {
+      "type": "row",
+      "title": "1 · Expiry KPIs (last 12 months vs the 12 months before)",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 24,
+        "h": 1
+      },
+      "id": 2
+    },
+    {
+      "type": "canvas",
+      "title": "",
+      "description": "Average daily value of stock that expires within 90 days. Lower is better",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "pharma_dwh"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 5,
+        "w": 5,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pharma_dwh"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH r AS MATERIALIZED (\nWITH b AS (SELECT max(month_start) AS last FROM dwh.mv_inventory_daily),\nc AS (SELECT round(sum(at_risk_value_usd) / NULLIF(count(DISTINCT snapshot_date), 0)) AS v FROM dwh.mv_inventory_daily, b WHERE warehouse_name IN ($warehouse) AND ('$cold' = 'All' OR is_cold_chain = ('$cold' = 'Cold chain only')) AND month_start > b.last - interval '12 months'),\np AS (SELECT round(sum(at_risk_value_usd) / NULLIF(count(DISTINCT snapshot_date), 0)) AS v FROM dwh.mv_inventory_daily, b WHERE warehouse_name IN ($warehouse) AND ('$cold' = 'All' OR is_cold_chain = ('$cold' = 'Cold chain only')) AND month_start > b.last - interval '24 months' AND month_start <= b.last - interval '12 months')\nSELECT to_char(c.v, 'FM\"$\"999,999,990\"/day\"') AS \"last 12 months\",\n       CASE WHEN p.v IS NULL OR p.v = 0 THEN 'No earlier data to compare'\n            WHEN c.v = p.v THEN '= No change vs previous 12 months'\n            WHEN c.v > p.v THEN '▲ ' || to_char(abs(100 * (c.v::numeric / p.v - 1)), 'FM9990.0') || '%' || ' vs previous 12 months'\n            ELSE '▼ ' || to_char(abs(100 * (c.v::numeric / p.v - 1)), 'FM9990.0') || '%' || ' vs previous 12 months' END AS \"vs previous 12 months\",\n       'No target (tracked for direction)' AS \"target\"\nFROM c, p\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Value at risk, within 90 days (avg per day)', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#6e7681"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "vs previous 12 months"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^▼.*",
+                      "result": {
+                        "color": "#0ca30c",
+                        "index": 0
+                      }
+                    }
+                  },
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^▲.*",
+                      "result": {
+                        "color": "#e66767",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "target"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^✔.*",
+                      "result": {
+                        "color": "#0ca30c",
+                        "index": 0
+                      }
+                    }
+                  },
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^✖.*",
+                      "result": {
+                        "color": "#e66767",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "inlineEditing": false,
+        "showAdvancedTypes": true,
+        "panZoom": false,
+        "infinitePan": false,
+        "root": {
+          "type": "frame",
+          "name": "Element root",
+          "elements": [
+            {
+              "type": "text",
+              "name": "label",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 3,
+                "bottom": 75,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 15,
+                "color": {
+                  "fixed": "#3d4450"
+                },
+                "text": {
+                  "mode": "fixed",
+                  "fixed": "Value at risk, ≤ 90 days",
+                  "field": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            },
+            {
+              "type": "metric-value",
+              "name": "value",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 25,
+                "bottom": 38,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 32,
+                "color": {
+                  "fixed": "#1f4e78"
+                },
+                "text": {
+                  "mode": "field",
+                  "field": "last 12 months",
+                  "fixed": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            },
+            {
+              "type": "metric-value",
+              "name": "change",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 63,
+                "bottom": 19,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 12,
+                "color": {
+                  "field": "vs previous 12 months",
+                  "fixed": "#6e7681"
+                },
+                "text": {
+                  "mode": "field",
+                  "field": "vs previous 12 months",
+                  "fixed": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            },
+            {
+              "type": "metric-value",
+              "name": "target",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 81,
+                "bottom": 2,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 12,
+                "color": {
+                  "field": "target",
+                  "fixed": "#6e7681"
+                },
+                "text": {
+                  "mode": "field",
+                  "field": "target",
+                  "fixed": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            }
+          ],
+          "background": {
+            "color": {
+              "fixed": "transparent"
+            }
+          },
+          "border": {
+            "color": {
+              "fixed": "transparent"
+            }
+          },
+          "constraint": {
+            "horizontal": "left",
+            "vertical": "top"
+          },
+          "placement": {
+            "top": 0,
+            "left": 0,
+            "width": 100,
+            "height": 100,
+            "rotation": 0
+          }
+        }
+      },
+      "id": 3
+    },
+    {
+      "type": "canvas",
+      "title": "",
+      "description": "Packs with 1-180 days of shelf life left, average per day. Lower is better",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "pharma_dwh"
+      },
+      "gridPos": {
+        "x": 5,
+        "y": 5,
+        "w": 5,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pharma_dwh"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH r AS MATERIALIZED (\nWITH b AS (SELECT max(month_start) AS last FROM dwh.mv_inventory_daily),\nc AS (SELECT round(sum(closing_qty) FILTER (WHERE band_label IN ('1-30 days', '31-60 days', '61-90 days', '91-180 days'))::numeric / NULLIF(count(DISTINCT snapshot_date), 0)) AS v FROM dwh.mv_inventory_daily, b WHERE warehouse_name IN ($warehouse) AND ('$cold' = 'All' OR is_cold_chain = ('$cold' = 'Cold chain only')) AND month_start > b.last - interval '12 months'),\np AS (SELECT round(sum(closing_qty) FILTER (WHERE band_label IN ('1-30 days', '31-60 days', '61-90 days', '91-180 days'))::numeric / NULLIF(count(DISTINCT snapshot_date), 0)) AS v FROM dwh.mv_inventory_daily, b WHERE warehouse_name IN ($warehouse) AND ('$cold' = 'All' OR is_cold_chain = ('$cold' = 'Cold chain only')) AND month_start > b.last - interval '24 months' AND month_start <= b.last - interval '12 months')\nSELECT to_char(c.v, 'FM999,999,990\"/day\"') AS \"last 12 months\",\n       CASE WHEN p.v IS NULL OR p.v = 0 THEN 'No earlier data to compare'\n            WHEN c.v = p.v THEN '= No change vs previous 12 months'\n            WHEN c.v > p.v THEN '▲ ' || to_char(abs(100 * (c.v::numeric / p.v - 1)), 'FM9990.0') || '%' || ' vs previous 12 months'\n            ELSE '▼ ' || to_char(abs(100 * (c.v::numeric / p.v - 1)), 'FM9990.0') || '%' || ' vs previous 12 months' END AS \"vs previous 12 months\",\n       'No target (tracked for direction)' AS \"target\"\nFROM c, p\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Near-expiry stock (avg packs per day)', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#6e7681"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "vs previous 12 months"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^▼.*",
+                      "result": {
+                        "color": "#0ca30c",
+                        "index": 0
+                      }
+                    }
+                  },
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^▲.*",
+                      "result": {
+                        "color": "#e66767",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "target"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^✔.*",
+                      "result": {
+                        "color": "#0ca30c",
+                        "index": 0
+                      }
+                    }
+                  },
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^✖.*",
+                      "result": {
+                        "color": "#e66767",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "inlineEditing": false,
+        "showAdvancedTypes": true,
+        "panZoom": false,
+        "infinitePan": false,
+        "root": {
+          "type": "frame",
+          "name": "Element root",
+          "elements": [
+            {
+              "type": "text",
+              "name": "label",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 3,
+                "bottom": 75,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 15,
+                "color": {
+                  "fixed": "#3d4450"
+                },
+                "text": {
+                  "mode": "fixed",
+                  "fixed": "Near-expiry stock (packs)",
+                  "field": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            },
+            {
+              "type": "metric-value",
+              "name": "value",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 25,
+                "bottom": 38,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 32,
+                "color": {
+                  "fixed": "#1f4e78"
+                },
+                "text": {
+                  "mode": "field",
+                  "field": "last 12 months",
+                  "fixed": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            },
+            {
+              "type": "metric-value",
+              "name": "change",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 63,
+                "bottom": 19,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 12,
+                "color": {
+                  "field": "vs previous 12 months",
+                  "fixed": "#6e7681"
+                },
+                "text": {
+                  "mode": "field",
+                  "field": "vs previous 12 months",
+                  "fixed": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            },
+            {
+              "type": "metric-value",
+              "name": "target",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 81,
+                "bottom": 2,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 12,
+                "color": {
+                  "field": "target",
+                  "fixed": "#6e7681"
+                },
+                "text": {
+                  "mode": "field",
+                  "field": "target",
+                  "fixed": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            }
+          ],
+          "background": {
+            "color": {
+              "fixed": "transparent"
+            }
+          },
+          "border": {
+            "color": {
+              "fixed": "transparent"
+            }
+          },
+          "constraint": {
+            "horizontal": "left",
+            "vertical": "top"
+          },
+          "placement": {
+            "top": 0,
+            "left": 0,
+            "width": 100,
+            "height": 100,
+            "rotation": 0
+          }
+        }
+      },
+      "id": 4
+    },
+    {
+      "type": "canvas",
+      "title": "",
+      "description": "Value expiring within 90 days / total stock value. Target: at most 2%",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "pharma_dwh"
+      },
+      "gridPos": {
+        "x": 10,
+        "y": 5,
+        "w": 5,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pharma_dwh"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH r AS MATERIALIZED (\nWITH b AS (SELECT max(month_start) AS last FROM dwh.mv_inventory_daily),\nc AS (SELECT round(100 * sum(at_risk_value_usd) / NULLIF(sum(inventory_value_usd), 0), 2) AS v FROM dwh.mv_inventory_daily, b WHERE warehouse_name IN ($warehouse) AND ('$cold' = 'All' OR is_cold_chain = ('$cold' = 'Cold chain only')) AND month_start > b.last - interval '12 months'),\np AS (SELECT round(100 * sum(at_risk_value_usd) / NULLIF(sum(inventory_value_usd), 0), 2) AS v FROM dwh.mv_inventory_daily, b WHERE warehouse_name IN ($warehouse) AND ('$cold' = 'All' OR is_cold_chain = ('$cold' = 'Cold chain only')) AND month_start > b.last - interval '24 months' AND month_start <= b.last - interval '12 months')\nSELECT to_char(c.v, 'FM990.00\"%\"') AS \"last 12 months\",\n       CASE WHEN p.v IS NULL OR p.v = 0 THEN 'No earlier data to compare'\n            WHEN c.v = p.v THEN '= No change vs previous 12 months'\n            WHEN c.v > p.v THEN '▲ ' || to_char(abs(c.v - p.v), 'FM990.00') || ' pts' || ' vs previous 12 months'\n            ELSE '▼ ' || to_char(abs(c.v - p.v), 'FM990.00') || ' pts' || ' vs previous 12 months' END AS \"vs previous 12 months\",\n       CASE WHEN c.v <= 2 THEN '✔ Target met: ≤ 2%' ELSE '✖ Target missed: ≤ 2%' END AS \"target\"\nFROM c, p\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Share of stock value at risk', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#6e7681"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "vs previous 12 months"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^▼.*",
+                      "result": {
+                        "color": "#0ca30c",
+                        "index": 0
+                      }
+                    }
+                  },
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^▲.*",
+                      "result": {
+                        "color": "#e66767",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "target"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^✔.*",
+                      "result": {
+                        "color": "#0ca30c",
+                        "index": 0
+                      }
+                    }
+                  },
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^✖.*",
+                      "result": {
+                        "color": "#e66767",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "inlineEditing": false,
+        "showAdvancedTypes": true,
+        "panZoom": false,
+        "infinitePan": false,
+        "root": {
+          "type": "frame",
+          "name": "Element root",
+          "elements": [
+            {
+              "type": "text",
+              "name": "label",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 3,
+                "bottom": 75,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 15,
+                "color": {
+                  "fixed": "#3d4450"
+                },
+                "text": {
+                  "mode": "fixed",
+                  "fixed": "Share of stock value at risk",
+                  "field": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            },
+            {
+              "type": "metric-value",
+              "name": "value",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 25,
+                "bottom": 38,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 32,
+                "color": {
+                  "fixed": "#1f4e78"
+                },
+                "text": {
+                  "mode": "field",
+                  "field": "last 12 months",
+                  "fixed": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            },
+            {
+              "type": "metric-value",
+              "name": "change",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 63,
+                "bottom": 19,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 12,
+                "color": {
+                  "field": "vs previous 12 months",
+                  "fixed": "#6e7681"
+                },
+                "text": {
+                  "mode": "field",
+                  "field": "vs previous 12 months",
+                  "fixed": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            },
+            {
+              "type": "metric-value",
+              "name": "target",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 81,
+                "bottom": 2,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 12,
+                "color": {
+                  "field": "target",
+                  "fixed": "#6e7681"
+                },
+                "text": {
+                  "mode": "field",
+                  "field": "target",
+                  "fixed": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            }
+          ],
+          "background": {
+            "color": {
+              "fixed": "transparent"
+            }
+          },
+          "border": {
+            "color": {
+              "fixed": "transparent"
+            }
+          },
+          "constraint": {
+            "horizontal": "left",
+            "vertical": "top"
+          },
+          "placement": {
+            "top": 0,
+            "left": 0,
+            "width": 100,
+            "height": 100,
+            "rotation": 0
+          }
+        }
+      },
+      "id": 5
+    },
+    {
+      "type": "canvas",
+      "title": "",
+      "description": "Packs that reached their expiry date in the warehouse. Target: 0 (expired medicine is pure waste)",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "pharma_dwh"
+      },
+      "gridPos": {
+        "x": 15,
+        "y": 5,
+        "w": 5,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pharma_dwh"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH r AS MATERIALIZED (\nWITH b AS (SELECT max(month_start) AS last FROM dwh.mv_inventory_daily),\nc AS (SELECT sum(expired_qty) AS v FROM dwh.mv_inventory_daily, b WHERE warehouse_name IN ($warehouse) AND ('$cold' = 'All' OR is_cold_chain = ('$cold' = 'Cold chain only')) AND month_start > b.last - interval '12 months'),\np AS (SELECT sum(expired_qty) AS v FROM dwh.mv_inventory_daily, b WHERE warehouse_name IN ($warehouse) AND ('$cold' = 'All' OR is_cold_chain = ('$cold' = 'Cold chain only')) AND month_start > b.last - interval '24 months' AND month_start <= b.last - interval '12 months')\nSELECT to_char(c.v, 'FM999,999,990') AS \"last 12 months\",\n       CASE WHEN p.v IS NULL OR p.v = 0 THEN 'No earlier data to compare'\n            WHEN c.v = p.v THEN '= No change vs previous 12 months'\n            WHEN c.v > p.v THEN '▲ ' || to_char(abs(100 * (c.v::numeric / p.v - 1)), 'FM9990.0') || '%' || ' vs previous 12 months'\n            ELSE '▼ ' || to_char(abs(100 * (c.v::numeric / p.v - 1)), 'FM9990.0') || '%' || ' vs previous 12 months' END AS \"vs previous 12 months\",\n       CASE WHEN c.v = 0 THEN '✔ Target met: 0' ELSE '✖ Target missed: 0' END AS \"target\"\nFROM c, p\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Expired packs written off', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#6e7681"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "vs previous 12 months"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^▼.*",
+                      "result": {
+                        "color": "#0ca30c",
+                        "index": 0
+                      }
+                    }
+                  },
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^▲.*",
+                      "result": {
+                        "color": "#e66767",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "target"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^✔.*",
+                      "result": {
+                        "color": "#0ca30c",
+                        "index": 0
+                      }
+                    }
+                  },
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^✖.*",
+                      "result": {
+                        "color": "#e66767",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "inlineEditing": false,
+        "showAdvancedTypes": true,
+        "panZoom": false,
+        "infinitePan": false,
+        "root": {
+          "type": "frame",
+          "name": "Element root",
+          "elements": [
+            {
+              "type": "text",
+              "name": "label",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 3,
+                "bottom": 75,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 15,
+                "color": {
+                  "fixed": "#3d4450"
+                },
+                "text": {
+                  "mode": "fixed",
+                  "fixed": "Expired packs written off",
+                  "field": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            },
+            {
+              "type": "metric-value",
+              "name": "value",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 25,
+                "bottom": 38,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 32,
+                "color": {
+                  "fixed": "#1f4e78"
+                },
+                "text": {
+                  "mode": "field",
+                  "field": "last 12 months",
+                  "fixed": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            },
+            {
+              "type": "metric-value",
+              "name": "change",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 63,
+                "bottom": 19,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 12,
+                "color": {
+                  "field": "vs previous 12 months",
+                  "fixed": "#6e7681"
+                },
+                "text": {
+                  "mode": "field",
+                  "field": "vs previous 12 months",
+                  "fixed": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            },
+            {
+              "type": "metric-value",
+              "name": "target",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 81,
+                "bottom": 2,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 12,
+                "color": {
+                  "field": "target",
+                  "fixed": "#6e7681"
+                },
+                "text": {
+                  "mode": "field",
+                  "field": "target",
+                  "fixed": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            }
+          ],
+          "background": {
+            "color": {
+              "fixed": "transparent"
+            }
+          },
+          "border": {
+            "color": {
+              "fixed": "transparent"
+            }
+          },
+          "constraint": {
+            "horizontal": "left",
+            "vertical": "top"
+          },
+          "placement": {
+            "top": 0,
+            "left": 0,
+            "width": 100,
+            "height": 100,
+            "rotation": 0
+          }
+        }
+      },
+      "id": 6
+    },
+    {
+      "type": "canvas",
+      "title": "",
+      "description": "Money lost to expired and damaged stock. Lower is better",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "pharma_dwh"
+      },
+      "gridPos": {
+        "x": 20,
+        "y": 5,
+        "w": 4,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pharma_dwh"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH r AS MATERIALIZED (\nWITH b AS (SELECT max(month_start) AS last FROM dwh.mv_inventory_daily),\nc AS (SELECT round(sum(expired_value_usd) + sum(damaged_value_usd)) AS v FROM dwh.mv_inventory_daily, b WHERE warehouse_name IN ($warehouse) AND ('$cold' = 'All' OR is_cold_chain = ('$cold' = 'Cold chain only')) AND month_start > b.last - interval '12 months'),\np AS (SELECT round(sum(expired_value_usd) + sum(damaged_value_usd)) AS v FROM dwh.mv_inventory_daily, b WHERE warehouse_name IN ($warehouse) AND ('$cold' = 'All' OR is_cold_chain = ('$cold' = 'Cold chain only')) AND month_start > b.last - interval '24 months' AND month_start <= b.last - interval '12 months')\nSELECT to_char(c.v, 'FM\"$\"999,999,999,990') AS \"last 12 months\",\n       CASE WHEN p.v IS NULL OR p.v = 0 THEN 'No earlier data to compare'\n            WHEN c.v = p.v THEN '= No change vs previous 12 months'\n            WHEN c.v > p.v THEN '▲ ' || to_char(abs(100 * (c.v::numeric / p.v - 1)), 'FM9990.0') || '%' || ' vs previous 12 months'\n            ELSE '▼ ' || to_char(abs(100 * (c.v::numeric / p.v - 1)), 'FM9990.0') || '%' || ' vs previous 12 months' END AS \"vs previous 12 months\",\n       'No target (tracked for direction)' AS \"target\"\nFROM c, p\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Write-off value (expired + damaged)', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#6e7681"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "vs previous 12 months"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^▼.*",
+                      "result": {
+                        "color": "#0ca30c",
+                        "index": 0
+                      }
+                    }
+                  },
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^▲.*",
+                      "result": {
+                        "color": "#e66767",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "target"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^✔.*",
+                      "result": {
+                        "color": "#0ca30c",
+                        "index": 0
+                      }
+                    }
+                  },
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^✖.*",
+                      "result": {
+                        "color": "#e66767",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "inlineEditing": false,
+        "showAdvancedTypes": true,
+        "panZoom": false,
+        "infinitePan": false,
+        "root": {
+          "type": "frame",
+          "name": "Element root",
+          "elements": [
+            {
+              "type": "text",
+              "name": "label",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 3,
+                "bottom": 75,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 15,
+                "color": {
+                  "fixed": "#3d4450"
+                },
+                "text": {
+                  "mode": "fixed",
+                  "fixed": "Write-off value",
+                  "field": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            },
+            {
+              "type": "metric-value",
+              "name": "value",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 25,
+                "bottom": 38,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 32,
+                "color": {
+                  "fixed": "#1f4e78"
+                },
+                "text": {
+                  "mode": "field",
+                  "field": "last 12 months",
+                  "fixed": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            },
+            {
+              "type": "metric-value",
+              "name": "change",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 63,
+                "bottom": 19,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 12,
+                "color": {
+                  "field": "vs previous 12 months",
+                  "fixed": "#6e7681"
+                },
+                "text": {
+                  "mode": "field",
+                  "field": "vs previous 12 months",
+                  "fixed": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            },
+            {
+              "type": "metric-value",
+              "name": "target",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 81,
+                "bottom": 2,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 12,
+                "color": {
+                  "field": "target",
+                  "fixed": "#6e7681"
+                },
+                "text": {
+                  "mode": "field",
+                  "field": "target",
+                  "fixed": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            }
+          ],
+          "background": {
+            "color": {
+              "fixed": "transparent"
+            }
+          },
+          "border": {
+            "color": {
+              "fixed": "transparent"
+            }
+          },
+          "constraint": {
+            "horizontal": "left",
+            "vertical": "top"
+          },
+          "placement": {
+            "top": 0,
+            "left": 0,
+            "width": 100,
+            "height": 100,
+            "rotation": 0
+          }
+        }
+      },
+      "id": 7
+    },
+    {
+      "type": "row",
+      "title": "2 · Trends",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "x": 0,
+        "y": 12,
+        "w": 24,
+        "h": 1
+      },
+      "id": 8
+    },
+    {
+      "type": "timeseries",
+      "title": "Monthly value at risk (expires within 90 days, avg per day)",
+      "description": "Is the expiry risk growing? Note: stock starts building in January 2023 and batches last about 2 years, so the first batches reach their expiry date in 2025 - that is why expiry losses start in 2025, not a data error.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "pharma_dwh"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 13,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pharma_dwh"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "WITH r AS MATERIALIZED (\nSELECT month_start::timestamp AS time, 'value at risk' AS metric,\n       round(sum(at_risk_value_usd) / NULLIF(count(DISTINCT snapshot_date), 0)) AS value\nFROM dwh.mv_inventory_daily WHERE warehouse_name IN ($warehouse) AND ('$cold' = 'All' OR is_cold_chain = ('$cold' = 'Cold chain only')) AND $__timeFilter(snapshot_date) GROUP BY 1 ORDER BY 1\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Monthly value at risk (expires within 90 days, avg per day)', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#257de0"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 35,
+            "pointSize": 8,
+            "showPoints": "auto",
+            "spanNulls": true,
+            "axisSoftMin": 0,
+            "lineInterpolation": "linear"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": false,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 9
+    },
+    {
+      "type": "timeseries",
+      "title": "Monthly write-offs: expired + damaged ($, stacked)",
+      "description": "Money lost each month; the whole bar is the month's total write-off, split into expired and damaged stock. Note: stock starts building in January 2023 and batches last about 2 years, so the first batches reach their expiry date in 2025 - that is why expiry losses start in 2025, not a data error.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "pharma_dwh"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 13,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pharma_dwh"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "WITH r AS MATERIALIZED (\nSELECT month_start::timestamp AS time, m.metric, m.value FROM (\n  SELECT month_start, sum(expired_value_usd) AS e, sum(damaged_value_usd) AS d FROM dwh.mv_inventory_daily WHERE warehouse_name IN ($warehouse) AND ('$cold' = 'All' OR is_cold_chain = ('$cold' = 'Cold chain only')) AND $__timeFilter(snapshot_date) GROUP BY 1) x\nCROSS JOIN LATERAL (VALUES ('expired', e), ('damaged', d)) AS m(metric, value) ORDER BY 1\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Monthly write-offs: expired + damaged ($, stacked)', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#257de0"
+          },
+          "custom": {
+            "drawStyle": "bars",
+            "lineWidth": 2,
+            "fillOpacity": 80,
+            "pointSize": 8,
+            "showPoints": "auto",
+            "spanNulls": true,
+            "axisSoftMin": 0,
+            "lineInterpolation": "linear",
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "expired"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#6a4ce2"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "damaged"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#a3399a"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 10
+    },
+    {
+      "type": "row",
+      "title": "3 · Where the risk is",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "x": 0,
+        "y": 22,
+        "w": 24,
+        "h": 1
+      },
+      "id": 11
+    },
+    {
+      "type": "piechart",
+      "title": "At-Risk Stock Value by Expiry Band (within 90 days)",
+      "description": "Latest day: stock value that expires within 90 days, split by how soon. Healthy stock (more than 90 days left) is left out so it does not dwarf the risk; red = most urgent",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "pharma_dwh"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 23,
+        "w": 12,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pharma_dwh"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH r AS MATERIALIZED (\nSELECT band_label AS band, round(sum(at_risk_value_usd)) AS \"value at risk\"\nFROM dwh.mv_inventory_daily WHERE warehouse_name IN ($warehouse) AND ('$cold' = 'All' OR is_cold_chain = ('$cold' = 'Cold chain only')) AND snapshot_date = (SELECT max(snapshot_date) FROM dwh.mv_inventory_daily) AND band_label IN ('1-30 days', '31-60 days', '61-90 days')\nGROUP BY band_label, band_sort ORDER BY band_sort\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'At-Risk Stock Value by Expiry Band (within 90 days)', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD",
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "1-30 days"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#b2182b"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "31-60 days"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#e66101"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "61-90 days"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#f2b134"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": true
+        },
+        "pieType": "donut",
+        "displayLabels": [
+          "value",
+          "percent"
+        ],
+        "legend": {
+          "showLegend": true,
+          "displayMode": "table",
+          "placement": "right",
+          "values": [
+            "value",
+            "percent"
+          ],
+          "sortBy": "Name",
+          "sortDesc": false
+        },
+        "tooltip": {
+          "mode": "single"
+        }
+      },
+      "id": 12
+    },
+    {
+      "type": "barchart",
+      "title": "Top 10 medicines by value expiring within 90 days",
+      "description": "Latest day: where to act first (move, sell or use these lots before they expire)",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "pharma_dwh"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 23,
+        "w": 12,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pharma_dwh"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH r AS MATERIALIZED (\nSELECT medicine_name AS medicine, round(sum(at_risk_value_usd)) AS \"value at risk\"\nFROM dwh.mv_inventory_daily WHERE warehouse_name IN ($warehouse) AND ('$cold' = 'All' OR is_cold_chain = ('$cold' = 'Cold chain only')) AND snapshot_date = (SELECT max(snapshot_date) FROM dwh.mv_inventory_daily) GROUP BY 1 HAVING sum(at_risk_value_usd) > 0\nORDER BY 2 DESC LIMIT 10\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Top 10 medicines by value expiring within 90 days', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#5e3a1a"
+          },
+          "custom": {
+            "fillOpacity": 85,
+            "lineWidth": 0,
+            "gradientMode": "none",
+            "axisGridShow": true,
+            "axisSoftMin": 0
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "xField": "medicine",
+        "showValue": "auto",
+        "stacking": "none",
+        "groupWidth": 0.7,
+        "barWidth": 0.85,
+        "barRadius": 0.1,
+        "legend": {
+          "showLegend": false,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "xTickLabelRotation": 0,
+        "xTickLabelSpacing": 0
+      },
+      "id": 13
+    },
+    {
+      "type": "row",
+      "title": "Details: lots expiring within 90 days (click to open)",
+      "collapsed": true,
+      "panels": [
+        {
+          "type": "table",
+          "title": "Lots expiring within 90 days (latest day)",
+          "description": "Every lot to act on: where it is, how long it has left and what it is worth",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pharma_dwh"
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 34,
+            "w": 24,
+            "h": 11
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "grafana-postgresql-datasource",
+                "uid": "pharma_dwh"
+              },
+              "editorMode": "code",
+              "rawQuery": true,
+              "format": "table",
+              "rawSql": "WITH r AS MATERIALIZED (\nSELECT f.warehouse_lot_id AS lot, b.production_batch_id AS batch, m.medicine_name AS medicine,\n       w.warehouse_name AS warehouse, z.storage_zone_id AS zone, f.days_to_expiry AS \"days left\",\n       f.closing_qty AS packs, f.inventory_value_usd AS \"value $\"\nFROM dwh.fact_inventory_snapshot f\nJOIN dwh.dim_batch b ON b.batch_key = f.batch_key\nJOIN dwh.dim_medicine m ON m.medicine_key = f.medicine_key\nJOIN dwh.dim_warehouse w ON w.warehouse_key = f.warehouse_key\nJOIN dwh.dim_storage_zone z ON z.storage_zone_key = f.storage_zone_key\nWHERE f.snapshot_date = (SELECT max(snapshot_date) FROM dwh.fact_inventory_snapshot)\n  AND f.days_to_expiry BETWEEN 1 AND 90 AND f.closing_qty > 0 AND w.warehouse_name IN ($warehouse)\n  AND ('$cold' = 'All' OR m.is_cold_chain = ('$cold' = 'Cold chain only'))\nORDER BY f.days_to_expiry, f.inventory_value_usd DESC\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Lots expiring within 90 days (latest day)', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "align": "auto",
+                "cellOptions": {
+                  "type": "auto"
+                }
+              }
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "value $"
+                },
+                "properties": [
+                  {
+                    "id": "unit",
+                    "value": "currencyUSD"
+                  },
+                  {
+                    "id": "decimals",
+                    "value": 0
+                  }
+                ]
+              }
+            ]
+          },
+          "options": {
+            "showHeader": true,
+            "cellHeight": "sm",
+            "footer": {
+              "show": false
+            }
+          },
+          "id": 15
+        }
+      ],
+      "gridPos": {
+        "x": 0,
+        "y": 33,
+        "w": 24,
+        "h": 1
+      },
+      "id": 14
+    }
+  ]
+}

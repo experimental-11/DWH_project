@@ -16,6 +16,24 @@ DWH_DOMAIN = {
     "fact_sales": "05_pharmacy_sales_data",
     "fact_hospital_demand": "06_hospital_demand_data",
     "dim_medicine": "01_master_data",
+    # Phase 2
+    "fact_manufacturing_batch": "02_manufacturing_data",
+    "dim_batch": "02_manufacturing_data",
+    "dim_plant": "02_manufacturing_data",
+    "fact_inbound_delivery": "03_manufacturer_delivery_data",
+    "dim_carrier": "03_manufacturer_delivery_data",
+    "fact_inventory_snapshot": "04_warehouse_data",
+    "dim_warehouse": "04_warehouse_data",
+    "dim_storage_zone": "04_warehouse_data",
+    "mv_inventory_daily": "04_warehouse_data",
+    # Phase 3
+    "fact_sensor_reading": "07_iot_sensor_data",
+    "fact_thermal_exposure_hourly": "07_iot_sensor_data",
+    "dim_device": "07_iot_sensor_data",
+    "mv_cold_chain_daily": "07_iot_sensor_data",
+    "fact_shipment_cold_chain": "03_manufacturer_delivery_data",
+    "dim_shipment": "03_manufacturer_delivery_data",
+    "mv_batch_traceability": "02/03/04 batch traceability",
 }
 
 
@@ -56,8 +74,16 @@ def capture_storage_metrics(**context):
             UNION ALL
             SELECT %s, 'dwh.fact_hospital_demand', min(d.full_date), max(d.full_date),
                    max(d.full_date) - min(d.full_date), count(DISTINCT d.month_start)
-            FROM dwh.fact_hospital_demand f JOIN dwh.dim_date d ON d.date_key = f.month_date_key""",
-                    (run_id, run_id))
+            FROM dwh.fact_hospital_demand f JOIN dwh.dim_date d ON d.date_key = f.month_date_key
+            UNION ALL
+            SELECT %s, 'dwh.fact_inventory_snapshot', min(snapshot_date), max(snapshot_date),
+                   max(snapshot_date) - min(snapshot_date), count(DISTINCT date_trunc('month', snapshot_date))
+            FROM dwh.fact_inventory_snapshot
+            UNION ALL
+            SELECT %s, 'dwh.fact_sensor_reading', min(event_date), max(event_date),
+                   max(event_date) - min(event_date), count(DISTINCT date_trunc('month', event_date))
+            FROM dwh.fact_sensor_reading""",
+                    (run_id, run_id, run_id, run_id))
     print(f"captured {len(rows)} tables")
     return len(rows)
 
@@ -103,6 +129,37 @@ WIDGET_QUERIES = {
         "materialized_view": """
             SELECT sum(net_revenue) FROM dwh.mv_sales_daily
             WHERE sale_date > (SELECT max(sale_date) - 30 FROM dwh.mv_sales_daily)""",
+    },
+    # Phase 2: stock and expiry widgets (lot-level snapshot fact vs the daily summary table)
+    "Stock on hand & value by warehouse (latest day)": {
+        "raw_star_join": """
+            SELECT w.warehouse_name, sum(f.closing_qty), sum(f.inventory_value_usd)
+            FROM dwh.fact_inventory_snapshot f JOIN dwh.dim_warehouse w ON w.warehouse_key = f.warehouse_key
+            WHERE f.snapshot_date = (SELECT max(snapshot_date) FROM dwh.fact_inventory_snapshot)
+            GROUP BY 1 ORDER BY 1""",
+        "materialized_view": """
+            SELECT warehouse_name, sum(closing_qty), sum(inventory_value_usd) FROM dwh.mv_inventory_daily
+            WHERE snapshot_date = (SELECT max(snapshot_date) FROM dwh.mv_inventory_daily)
+            GROUP BY 1 ORDER BY 1""",
+    },
+    "Monthly value at risk by expiry band": {
+        "raw_star_join": """
+            SELECT date_trunc('month', f.snapshot_date), e.band_label, sum(f.at_risk_value_usd)
+            FROM dwh.fact_inventory_snapshot f JOIN dwh.dim_expiry_band e ON e.expiry_band_key = f.expiry_band_key
+            GROUP BY 1, 2 ORDER BY 1, 2""",
+        "materialized_view": """
+            SELECT month_start, band_label, sum(at_risk_value_usd) FROM dwh.mv_inventory_daily
+            GROUP BY 1, 2 ORDER BY 1, 2""",
+    },
+    # Phase 3: cold-chain widgets (raw sensor readings vs the daily cold-chain summary table)
+    "Monthly excursions by storage room": {
+        "raw_star_join": """
+            SELECT date_trunc('month', f.event_date), z.storage_zone_id, sum(f.temp_excursion_ind)
+            FROM dwh.fact_sensor_reading f JOIN dwh.dim_storage_zone z ON z.storage_zone_key = f.storage_zone_key
+            GROUP BY 1, 2 ORDER BY 1, 2""",
+        "materialized_view": """
+            SELECT month_start, storage_zone_id, sum(excursion_readings) FROM dwh.mv_cold_chain_daily
+            WHERE asset_type = 'WarehouseZone' GROUP BY 1, 2 ORDER BY 1, 2""",
     },
     "Daily revenue trend by channel": {
         "raw_star_join": """

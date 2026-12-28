@@ -135,8 +135,8 @@
       "id": 2
     },
     {
-      "type": "stat",
-      "title": "Net revenue",
+      "type": "canvas",
+      "title": "",
       "description": "Net sales after discounts. Target: no decline against the previous 12 months",
       "datasource": {
         "type": "grafana-postgresql-datasource",
@@ -146,7 +146,7 @@
         "x": 0,
         "y": 3,
         "w": 6,
-        "h": 4
+        "h": 7
       },
       "targets": [
         {
@@ -158,59 +158,307 @@
           "editorMode": "code",
           "rawQuery": true,
           "format": "table",
-          "rawSql": "WITH r AS MATERIALIZED (\nWITH b AS (SELECT max(month_start) AS last FROM dwh.mv_sales_detail_monthly),\nc AS (SELECT sum(net_revenue) AS v FROM dwh.mv_sales_detail_monthly, b WHERE channel_name IN ($channel) AND state IN ($state) AND disease_category IN ($disease) AND month_start > b.last - interval '12 months'),\np AS (SELECT sum(net_revenue) AS v FROM dwh.mv_sales_detail_monthly, b WHERE channel_name IN ($channel) AND state IN ($state) AND disease_category IN ($disease) AND month_start > b.last - interval '24 months' AND month_start <= b.last - interval '12 months')\nSELECT to_char(c.v, 'FM\"$\"999,999,999,990') AS \"last 12 months\",\n       CASE WHEN p.v IS NULL OR p.v = 0 THEN 'no earlier data'\n            WHEN c.v = p.v THEN '= no change'\n            WHEN c.v > p.v THEN '▲ ' || to_char(abs(100 * (c.v / p.v - 1)), 'FM9990.0') || '%' ELSE '▼ ' || to_char(abs(100 * (c.v / p.v - 1)), 'FM9990.0') || '%' END AS \"vs previous 12 months\",\n       CASE WHEN c.v >= p.v THEN '✔ met: no decline' ELSE '✖ missed: no decline' END AS \"target\"\nFROM c, p\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Net revenue', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
+          "rawSql": "WITH r AS MATERIALIZED (\nWITH b AS (SELECT max(month_start) AS last FROM dwh.mv_sales_detail_monthly),\nc AS (SELECT sum(net_revenue) AS v FROM dwh.mv_sales_detail_monthly, b WHERE channel_name IN ($channel) AND state IN ($state) AND disease_category IN ($disease) AND month_start > b.last - interval '12 months'),\np AS (SELECT sum(net_revenue) AS v FROM dwh.mv_sales_detail_monthly, b WHERE channel_name IN ($channel) AND state IN ($state) AND disease_category IN ($disease) AND month_start > b.last - interval '24 months' AND month_start <= b.last - interval '12 months')\nSELECT to_char(c.v, 'FM\"$\"999,999,999,990') AS \"last 12 months\",\n       CASE WHEN p.v IS NULL OR p.v = 0 THEN 'No earlier data to compare'\n            WHEN c.v = p.v THEN '= No change vs previous 12 months'\n            WHEN c.v > p.v THEN '▲ ' || to_char(abs(100 * (c.v::numeric / p.v - 1)), 'FM9990.0') || '%' || ' vs previous 12 months'\n            ELSE '▼ ' || to_char(abs(100 * (c.v::numeric / p.v - 1)), 'FM9990.0') || '%' || ' vs previous 12 months' END AS \"vs previous 12 months\",\n       CASE WHEN c.v >= p.v THEN '✔ Target met: no decline' ELSE '✖ Target missed: no decline' END AS \"target\"\nFROM c, p\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Net revenue', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
         }
       ],
       "fieldConfig": {
         "defaults": {
           "color": {
             "mode": "fixed",
-            "fixedColor": "#1f4e78"
+            "fixedColor": "#6e7681"
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "vs previous 12 months"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^▲.*",
+                      "result": {
+                        "color": "#0ca30c",
+                        "index": 0
+                      }
+                    }
+                  },
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^▼.*",
+                      "result": {
+                        "color": "#e66767",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "target"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^✔.*",
+                      "result": {
+                        "color": "#0ca30c",
+                        "index": 0
+                      }
+                    }
+                  },
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^✖.*",
+                      "result": {
+                        "color": "#e66767",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
       },
       "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
+        "inlineEditing": false,
+        "showAdvancedTypes": true,
+        "panZoom": false,
+        "infinitePan": false,
+        "root": {
+          "type": "frame",
+          "name": "Element root",
+          "elements": [
+            {
+              "type": "text",
+              "name": "label",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 3,
+                "bottom": 75,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 15,
+                "color": {
+                  "fixed": "#3d4450"
+                },
+                "text": {
+                  "mode": "fixed",
+                  "fixed": "Net revenue",
+                  "field": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            },
+            {
+              "type": "metric-value",
+              "name": "value",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 25,
+                "bottom": 38,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 32,
+                "color": {
+                  "fixed": "#1f4e78"
+                },
+                "text": {
+                  "mode": "field",
+                  "field": "last 12 months",
+                  "fixed": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            },
+            {
+              "type": "metric-value",
+              "name": "change",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 63,
+                "bottom": 19,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 12,
+                "color": {
+                  "field": "vs previous 12 months",
+                  "fixed": "#6e7681"
+                },
+                "text": {
+                  "mode": "field",
+                  "field": "vs previous 12 months",
+                  "fixed": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            },
+            {
+              "type": "metric-value",
+              "name": "target",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 81,
+                "bottom": 2,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 12,
+                "color": {
+                  "field": "target",
+                  "fixed": "#6e7681"
+                },
+                "text": {
+                  "mode": "field",
+                  "field": "target",
+                  "fixed": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            }
           ],
-          "fields": "/^last 12 months$/",
-          "values": false
-        },
-        "colorMode": "value",
-        "graphMode": "none",
-        "textMode": "value",
-        "justifyMode": "center",
-        "wideLayout": true,
-        "text": {
-          "valueSize": 40
+          "background": {
+            "color": {
+              "fixed": "transparent"
+            }
+          },
+          "border": {
+            "color": {
+              "fixed": "transparent"
+            }
+          },
+          "constraint": {
+            "horizontal": "left",
+            "vertical": "top"
+          },
+          "placement": {
+            "top": 0,
+            "left": 0,
+            "width": 100,
+            "height": 100,
+            "rotation": 0
+          }
         }
       },
       "id": 3
     },
     {
-      "type": "stat",
+      "type": "canvas",
       "title": "",
-      "description": "Net sales after discounts. Target: no decline against the previous 12 months",
+      "description": "gross margin / net revenue x 100, from the totals (not an average of percentages). Target: at least 23.4%, the 3-year average",
       "datasource": {
-        "type": "datasource",
-        "uid": "-- Dashboard --"
+        "type": "grafana-postgresql-datasource",
+        "uid": "pharma_dwh"
       },
       "gridPos": {
-        "x": 0,
-        "y": 7,
+        "x": 6,
+        "y": 3,
         "w": 6,
-        "h": 3
+        "h": 7
       },
       "targets": [
         {
           "refId": "A",
           "datasource": {
-            "type": "datasource",
-            "uid": "-- Dashboard --"
+            "type": "grafana-postgresql-datasource",
+            "uid": "pharma_dwh"
           },
-          "panelId": 3
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH r AS MATERIALIZED (\nWITH b AS (SELECT max(month_start) AS last FROM dwh.mv_sales_detail_monthly),\nc AS (SELECT round(100 * sum(gross_margin) / NULLIF(sum(net_revenue), 0), 2) AS v FROM dwh.mv_sales_detail_monthly, b WHERE channel_name IN ($channel) AND state IN ($state) AND disease_category IN ($disease) AND month_start > b.last - interval '12 months'),\np AS (SELECT round(100 * sum(gross_margin) / NULLIF(sum(net_revenue), 0), 2) AS v FROM dwh.mv_sales_detail_monthly, b WHERE channel_name IN ($channel) AND state IN ($state) AND disease_category IN ($disease) AND month_start > b.last - interval '24 months' AND month_start <= b.last - interval '12 months')\nSELECT to_char(c.v, 'FM990.0\"%\"') AS \"last 12 months\",\n       CASE WHEN p.v IS NULL OR p.v = 0 THEN 'No earlier data to compare'\n            WHEN c.v = p.v THEN '= No change vs previous 12 months'\n            WHEN c.v > p.v THEN '▲ ' || to_char(abs(c.v - p.v), 'FM990.0') || ' pts' || ' vs previous 12 months'\n            ELSE '▼ ' || to_char(abs(c.v - p.v), 'FM990.0') || ' pts' || ' vs previous 12 months' END AS \"vs previous 12 months\",\n       CASE WHEN c.v >= 23.4 THEN '✔ Target met: ≥ 23.4%' ELSE '✖ Target missed: ≥ 23.4%' END AS \"target\"\nFROM c, p\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Gross margin %', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
         }
       ],
       "fieldConfig": {
@@ -290,40 +538,215 @@
         ]
       },
       "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
+        "inlineEditing": false,
+        "showAdvancedTypes": true,
+        "panZoom": false,
+        "infinitePan": false,
+        "root": {
+          "type": "frame",
+          "name": "Element root",
+          "elements": [
+            {
+              "type": "text",
+              "name": "label",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 3,
+                "bottom": 75,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 15,
+                "color": {
+                  "fixed": "#3d4450"
+                },
+                "text": {
+                  "mode": "fixed",
+                  "fixed": "Gross margin %",
+                  "field": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            },
+            {
+              "type": "metric-value",
+              "name": "value",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 25,
+                "bottom": 38,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 32,
+                "color": {
+                  "fixed": "#1f4e78"
+                },
+                "text": {
+                  "mode": "field",
+                  "field": "last 12 months",
+                  "fixed": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            },
+            {
+              "type": "metric-value",
+              "name": "change",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 63,
+                "bottom": 19,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 12,
+                "color": {
+                  "field": "vs previous 12 months",
+                  "fixed": "#6e7681"
+                },
+                "text": {
+                  "mode": "field",
+                  "field": "vs previous 12 months",
+                  "fixed": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            },
+            {
+              "type": "metric-value",
+              "name": "target",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 81,
+                "bottom": 2,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 12,
+                "color": {
+                  "field": "target",
+                  "fixed": "#6e7681"
+                },
+                "text": {
+                  "mode": "field",
+                  "field": "target",
+                  "fixed": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            }
           ],
-          "fields": "/^(vs previous 12 months|target)$/",
-          "values": false
-        },
-        "colorMode": "value",
-        "graphMode": "none",
-        "textMode": "value_and_name",
-        "orientation": "auto",
-        "justifyMode": "center",
-        "wideLayout": true,
-        "text": {
-          "titleSize": 11,
-          "valueSize": 15
+          "background": {
+            "color": {
+              "fixed": "transparent"
+            }
+          },
+          "border": {
+            "color": {
+              "fixed": "transparent"
+            }
+          },
+          "constraint": {
+            "horizontal": "left",
+            "vertical": "top"
+          },
+          "placement": {
+            "top": 0,
+            "left": 0,
+            "width": 100,
+            "height": 100,
+            "rotation": 0
+          }
         }
       },
-      "transparent": true,
       "id": 4
     },
     {
-      "type": "stat",
-      "title": "Gross margin %",
-      "description": "gross margin / net revenue x 100, from the totals (not an average of percentages). Target: at least 23.4%, the 3-year average",
+      "type": "canvas",
+      "title": "",
+      "description": "Units sold. Target: no decline against the previous 12 months",
       "datasource": {
         "type": "grafana-postgresql-datasource",
         "uid": "pharma_dwh"
       },
       "gridPos": {
-        "x": 6,
+        "x": 12,
         "y": 3,
         "w": 6,
-        "h": 4
+        "h": 7
       },
       "targets": [
         {
@@ -335,59 +758,307 @@
           "editorMode": "code",
           "rawQuery": true,
           "format": "table",
-          "rawSql": "WITH r AS MATERIALIZED (\nWITH b AS (SELECT max(month_start) AS last FROM dwh.mv_sales_detail_monthly),\nc AS (SELECT round(100 * sum(gross_margin) / NULLIF(sum(net_revenue), 0), 2) AS v FROM dwh.mv_sales_detail_monthly, b WHERE channel_name IN ($channel) AND state IN ($state) AND disease_category IN ($disease) AND month_start > b.last - interval '12 months'),\np AS (SELECT round(100 * sum(gross_margin) / NULLIF(sum(net_revenue), 0), 2) AS v FROM dwh.mv_sales_detail_monthly, b WHERE channel_name IN ($channel) AND state IN ($state) AND disease_category IN ($disease) AND month_start > b.last - interval '24 months' AND month_start <= b.last - interval '12 months')\nSELECT to_char(c.v, 'FM990.0\"%\"') AS \"last 12 months\",\n       CASE WHEN p.v IS NULL OR p.v = 0 THEN 'no earlier data'\n            WHEN c.v = p.v THEN '= no change'\n            WHEN c.v > p.v THEN '▲ ' || to_char(abs(c.v - p.v), 'FM990.0') || ' pts' ELSE '▼ ' || to_char(abs(c.v - p.v), 'FM990.0') || ' pts' END AS \"vs previous 12 months\",\n       CASE WHEN c.v >= 23.4 THEN '✔ met: ≥ 23.4%' ELSE '✖ missed: ≥ 23.4%' END AS \"target\"\nFROM c, p\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Gross margin %', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
+          "rawSql": "WITH r AS MATERIALIZED (\nWITH b AS (SELECT max(month_start) AS last FROM dwh.mv_sales_detail_monthly),\nc AS (SELECT sum(units_sold) AS v FROM dwh.mv_sales_detail_monthly, b WHERE channel_name IN ($channel) AND state IN ($state) AND disease_category IN ($disease) AND month_start > b.last - interval '12 months'),\np AS (SELECT sum(units_sold) AS v FROM dwh.mv_sales_detail_monthly, b WHERE channel_name IN ($channel) AND state IN ($state) AND disease_category IN ($disease) AND month_start > b.last - interval '24 months' AND month_start <= b.last - interval '12 months')\nSELECT to_char(c.v, 'FM999,999,990') AS \"last 12 months\",\n       CASE WHEN p.v IS NULL OR p.v = 0 THEN 'No earlier data to compare'\n            WHEN c.v = p.v THEN '= No change vs previous 12 months'\n            WHEN c.v > p.v THEN '▲ ' || to_char(abs(100 * (c.v::numeric / p.v - 1)), 'FM9990.0') || '%' || ' vs previous 12 months'\n            ELSE '▼ ' || to_char(abs(100 * (c.v::numeric / p.v - 1)), 'FM9990.0') || '%' || ' vs previous 12 months' END AS \"vs previous 12 months\",\n       CASE WHEN c.v >= p.v THEN '✔ Target met: no decline' ELSE '✖ Target missed: no decline' END AS \"target\"\nFROM c, p\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Packs sold', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
         }
       ],
       "fieldConfig": {
         "defaults": {
           "color": {
             "mode": "fixed",
-            "fixedColor": "#1f4e78"
+            "fixedColor": "#6e7681"
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "vs previous 12 months"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^▲.*",
+                      "result": {
+                        "color": "#0ca30c",
+                        "index": 0
+                      }
+                    }
+                  },
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^▼.*",
+                      "result": {
+                        "color": "#e66767",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "target"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^✔.*",
+                      "result": {
+                        "color": "#0ca30c",
+                        "index": 0
+                      }
+                    }
+                  },
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^✖.*",
+                      "result": {
+                        "color": "#e66767",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
       },
       "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
+        "inlineEditing": false,
+        "showAdvancedTypes": true,
+        "panZoom": false,
+        "infinitePan": false,
+        "root": {
+          "type": "frame",
+          "name": "Element root",
+          "elements": [
+            {
+              "type": "text",
+              "name": "label",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 3,
+                "bottom": 75,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 15,
+                "color": {
+                  "fixed": "#3d4450"
+                },
+                "text": {
+                  "mode": "fixed",
+                  "fixed": "Packs sold",
+                  "field": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            },
+            {
+              "type": "metric-value",
+              "name": "value",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 25,
+                "bottom": 38,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 32,
+                "color": {
+                  "fixed": "#1f4e78"
+                },
+                "text": {
+                  "mode": "field",
+                  "field": "last 12 months",
+                  "fixed": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            },
+            {
+              "type": "metric-value",
+              "name": "change",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 63,
+                "bottom": 19,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 12,
+                "color": {
+                  "field": "vs previous 12 months",
+                  "fixed": "#6e7681"
+                },
+                "text": {
+                  "mode": "field",
+                  "field": "vs previous 12 months",
+                  "fixed": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            },
+            {
+              "type": "metric-value",
+              "name": "target",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 81,
+                "bottom": 2,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 12,
+                "color": {
+                  "field": "target",
+                  "fixed": "#6e7681"
+                },
+                "text": {
+                  "mode": "field",
+                  "field": "target",
+                  "fixed": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            }
           ],
-          "fields": "/^last 12 months$/",
-          "values": false
-        },
-        "colorMode": "value",
-        "graphMode": "none",
-        "textMode": "value",
-        "justifyMode": "center",
-        "wideLayout": true,
-        "text": {
-          "valueSize": 40
+          "background": {
+            "color": {
+              "fixed": "transparent"
+            }
+          },
+          "border": {
+            "color": {
+              "fixed": "transparent"
+            }
+          },
+          "constraint": {
+            "horizontal": "left",
+            "vertical": "top"
+          },
+          "placement": {
+            "top": 0,
+            "left": 0,
+            "width": 100,
+            "height": 100,
+            "rotation": 0
+          }
         }
       },
       "id": 5
     },
     {
-      "type": "stat",
+      "type": "canvas",
       "title": "",
-      "description": "gross margin / net revenue x 100, from the totals (not an average of percentages). Target: at least 23.4%, the 3-year average",
+      "description": "Money actually earned: net revenue minus the cost of the medicines sold. Target: no decline against the previous 12 months",
       "datasource": {
-        "type": "datasource",
-        "uid": "-- Dashboard --"
+        "type": "grafana-postgresql-datasource",
+        "uid": "pharma_dwh"
       },
       "gridPos": {
-        "x": 6,
-        "y": 7,
+        "x": 18,
+        "y": 3,
         "w": 6,
-        "h": 3
+        "h": 7
       },
       "targets": [
         {
           "refId": "A",
           "datasource": {
-            "type": "datasource",
-            "uid": "-- Dashboard --"
+            "type": "grafana-postgresql-datasource",
+            "uid": "pharma_dwh"
           },
-          "panelId": 5
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH r AS MATERIALIZED (\nWITH b AS (SELECT max(month_start) AS last FROM dwh.mv_sales_detail_monthly),\nc AS (SELECT sum(gross_margin) AS v FROM dwh.mv_sales_detail_monthly, b WHERE channel_name IN ($channel) AND state IN ($state) AND disease_category IN ($disease) AND month_start > b.last - interval '12 months'),\np AS (SELECT sum(gross_margin) AS v FROM dwh.mv_sales_detail_monthly, b WHERE channel_name IN ($channel) AND state IN ($state) AND disease_category IN ($disease) AND month_start > b.last - interval '24 months' AND month_start <= b.last - interval '12 months')\nSELECT to_char(c.v, 'FM\"$\"999,999,999,990') AS \"last 12 months\",\n       CASE WHEN p.v IS NULL OR p.v = 0 THEN 'No earlier data to compare'\n            WHEN c.v = p.v THEN '= No change vs previous 12 months'\n            WHEN c.v > p.v THEN '▲ ' || to_char(abs(100 * (c.v::numeric / p.v - 1)), 'FM9990.0') || '%' || ' vs previous 12 months'\n            ELSE '▼ ' || to_char(abs(100 * (c.v::numeric / p.v - 1)), 'FM9990.0') || '%' || ' vs previous 12 months' END AS \"vs previous 12 months\",\n       CASE WHEN c.v >= p.v THEN '✔ Target met: no decline' ELSE '✖ Target missed: no decline' END AS \"target\"\nFROM c, p\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Gross profit', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
         }
       ],
       "fieldConfig": {
@@ -467,380 +1138,201 @@
         ]
       },
       "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
+        "inlineEditing": false,
+        "showAdvancedTypes": true,
+        "panZoom": false,
+        "infinitePan": false,
+        "root": {
+          "type": "frame",
+          "name": "Element root",
+          "elements": [
+            {
+              "type": "text",
+              "name": "label",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 3,
+                "bottom": 75,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 15,
+                "color": {
+                  "fixed": "#3d4450"
+                },
+                "text": {
+                  "mode": "fixed",
+                  "fixed": "Gross profit",
+                  "field": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            },
+            {
+              "type": "metric-value",
+              "name": "value",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 25,
+                "bottom": 38,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 32,
+                "color": {
+                  "fixed": "#1f4e78"
+                },
+                "text": {
+                  "mode": "field",
+                  "field": "last 12 months",
+                  "fixed": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            },
+            {
+              "type": "metric-value",
+              "name": "change",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 63,
+                "bottom": 19,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 12,
+                "color": {
+                  "field": "vs previous 12 months",
+                  "fixed": "#6e7681"
+                },
+                "text": {
+                  "mode": "field",
+                  "field": "vs previous 12 months",
+                  "fixed": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            },
+            {
+              "type": "metric-value",
+              "name": "target",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 81,
+                "bottom": 2,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 12,
+                "color": {
+                  "field": "target",
+                  "fixed": "#6e7681"
+                },
+                "text": {
+                  "mode": "field",
+                  "field": "target",
+                  "fixed": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            }
           ],
-          "fields": "/^(vs previous 12 months|target)$/",
-          "values": false
-        },
-        "colorMode": "value",
-        "graphMode": "none",
-        "textMode": "value_and_name",
-        "orientation": "auto",
-        "justifyMode": "center",
-        "wideLayout": true,
-        "text": {
-          "titleSize": 11,
-          "valueSize": 15
+          "background": {
+            "color": {
+              "fixed": "transparent"
+            }
+          },
+          "border": {
+            "color": {
+              "fixed": "transparent"
+            }
+          },
+          "constraint": {
+            "horizontal": "left",
+            "vertical": "top"
+          },
+          "placement": {
+            "top": 0,
+            "left": 0,
+            "width": 100,
+            "height": 100,
+            "rotation": 0
+          }
         }
       },
-      "transparent": true,
       "id": 6
-    },
-    {
-      "type": "stat",
-      "title": "Packs sold",
-      "description": "Units sold. Target: no decline against the previous 12 months",
-      "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "pharma_dwh"
-      },
-      "gridPos": {
-        "x": 12,
-        "y": 3,
-        "w": 6,
-        "h": 4
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "grafana-postgresql-datasource",
-            "uid": "pharma_dwh"
-          },
-          "editorMode": "code",
-          "rawQuery": true,
-          "format": "table",
-          "rawSql": "WITH r AS MATERIALIZED (\nWITH b AS (SELECT max(month_start) AS last FROM dwh.mv_sales_detail_monthly),\nc AS (SELECT sum(units_sold) AS v FROM dwh.mv_sales_detail_monthly, b WHERE channel_name IN ($channel) AND state IN ($state) AND disease_category IN ($disease) AND month_start > b.last - interval '12 months'),\np AS (SELECT sum(units_sold) AS v FROM dwh.mv_sales_detail_monthly, b WHERE channel_name IN ($channel) AND state IN ($state) AND disease_category IN ($disease) AND month_start > b.last - interval '24 months' AND month_start <= b.last - interval '12 months')\nSELECT to_char(c.v, 'FM999,999,990') AS \"last 12 months\",\n       CASE WHEN p.v IS NULL OR p.v = 0 THEN 'no earlier data'\n            WHEN c.v = p.v THEN '= no change'\n            WHEN c.v > p.v THEN '▲ ' || to_char(abs(100 * (c.v / p.v - 1)), 'FM9990.0') || '%' ELSE '▼ ' || to_char(abs(100 * (c.v / p.v - 1)), 'FM9990.0') || '%' END AS \"vs previous 12 months\",\n       CASE WHEN c.v >= p.v THEN '✔ met: no decline' ELSE '✖ missed: no decline' END AS \"target\"\nFROM c, p\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Packs sold', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "fixed",
-            "fixedColor": "#1f4e78"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "/^last 12 months$/",
-          "values": false
-        },
-        "colorMode": "value",
-        "graphMode": "none",
-        "textMode": "value",
-        "justifyMode": "center",
-        "wideLayout": true,
-        "text": {
-          "valueSize": 40
-        }
-      },
-      "id": 7
-    },
-    {
-      "type": "stat",
-      "title": "",
-      "description": "Units sold. Target: no decline against the previous 12 months",
-      "datasource": {
-        "type": "datasource",
-        "uid": "-- Dashboard --"
-      },
-      "gridPos": {
-        "x": 12,
-        "y": 7,
-        "w": 6,
-        "h": 3
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "datasource",
-            "uid": "-- Dashboard --"
-          },
-          "panelId": 7
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "fixed",
-            "fixedColor": "#6e7681"
-          }
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "vs previous 12 months"
-            },
-            "properties": [
-              {
-                "id": "mappings",
-                "value": [
-                  {
-                    "type": "regex",
-                    "options": {
-                      "pattern": "^▲.*",
-                      "result": {
-                        "color": "#0ca30c",
-                        "index": 0
-                      }
-                    }
-                  },
-                  {
-                    "type": "regex",
-                    "options": {
-                      "pattern": "^▼.*",
-                      "result": {
-                        "color": "#e66767",
-                        "index": 1
-                      }
-                    }
-                  }
-                ]
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "target"
-            },
-            "properties": [
-              {
-                "id": "mappings",
-                "value": [
-                  {
-                    "type": "regex",
-                    "options": {
-                      "pattern": "^✔.*",
-                      "result": {
-                        "color": "#0ca30c",
-                        "index": 0
-                      }
-                    }
-                  },
-                  {
-                    "type": "regex",
-                    "options": {
-                      "pattern": "^✖.*",
-                      "result": {
-                        "color": "#e66767",
-                        "index": 1
-                      }
-                    }
-                  }
-                ]
-              }
-            ]
-          }
-        ]
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "/^(vs previous 12 months|target)$/",
-          "values": false
-        },
-        "colorMode": "value",
-        "graphMode": "none",
-        "textMode": "value_and_name",
-        "orientation": "auto",
-        "justifyMode": "center",
-        "wideLayout": true,
-        "text": {
-          "titleSize": 11,
-          "valueSize": 15
-        }
-      },
-      "transparent": true,
-      "id": 8
-    },
-    {
-      "type": "stat",
-      "title": "Gross profit",
-      "description": "Money actually earned: net revenue minus the cost of the medicines sold. Target: no decline against the previous 12 months",
-      "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "pharma_dwh"
-      },
-      "gridPos": {
-        "x": 18,
-        "y": 3,
-        "w": 6,
-        "h": 4
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "grafana-postgresql-datasource",
-            "uid": "pharma_dwh"
-          },
-          "editorMode": "code",
-          "rawQuery": true,
-          "format": "table",
-          "rawSql": "WITH r AS MATERIALIZED (\nWITH b AS (SELECT max(month_start) AS last FROM dwh.mv_sales_detail_monthly),\nc AS (SELECT sum(gross_margin) AS v FROM dwh.mv_sales_detail_monthly, b WHERE channel_name IN ($channel) AND state IN ($state) AND disease_category IN ($disease) AND month_start > b.last - interval '12 months'),\np AS (SELECT sum(gross_margin) AS v FROM dwh.mv_sales_detail_monthly, b WHERE channel_name IN ($channel) AND state IN ($state) AND disease_category IN ($disease) AND month_start > b.last - interval '24 months' AND month_start <= b.last - interval '12 months')\nSELECT to_char(c.v, 'FM\"$\"999,999,999,990') AS \"last 12 months\",\n       CASE WHEN p.v IS NULL OR p.v = 0 THEN 'no earlier data'\n            WHEN c.v = p.v THEN '= no change'\n            WHEN c.v > p.v THEN '▲ ' || to_char(abs(100 * (c.v / p.v - 1)), 'FM9990.0') || '%' ELSE '▼ ' || to_char(abs(100 * (c.v / p.v - 1)), 'FM9990.0') || '%' END AS \"vs previous 12 months\",\n       CASE WHEN c.v >= p.v THEN '✔ met: no decline' ELSE '✖ missed: no decline' END AS \"target\"\nFROM c, p\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Gross profit', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "fixed",
-            "fixedColor": "#1f4e78"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "/^last 12 months$/",
-          "values": false
-        },
-        "colorMode": "value",
-        "graphMode": "none",
-        "textMode": "value",
-        "justifyMode": "center",
-        "wideLayout": true,
-        "text": {
-          "valueSize": 40
-        }
-      },
-      "id": 9
-    },
-    {
-      "type": "stat",
-      "title": "",
-      "description": "Money actually earned: net revenue minus the cost of the medicines sold. Target: no decline against the previous 12 months",
-      "datasource": {
-        "type": "datasource",
-        "uid": "-- Dashboard --"
-      },
-      "gridPos": {
-        "x": 18,
-        "y": 7,
-        "w": 6,
-        "h": 3
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "datasource",
-            "uid": "-- Dashboard --"
-          },
-          "panelId": 9
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "fixed",
-            "fixedColor": "#6e7681"
-          }
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "vs previous 12 months"
-            },
-            "properties": [
-              {
-                "id": "mappings",
-                "value": [
-                  {
-                    "type": "regex",
-                    "options": {
-                      "pattern": "^▲.*",
-                      "result": {
-                        "color": "#0ca30c",
-                        "index": 0
-                      }
-                    }
-                  },
-                  {
-                    "type": "regex",
-                    "options": {
-                      "pattern": "^▼.*",
-                      "result": {
-                        "color": "#e66767",
-                        "index": 1
-                      }
-                    }
-                  }
-                ]
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "target"
-            },
-            "properties": [
-              {
-                "id": "mappings",
-                "value": [
-                  {
-                    "type": "regex",
-                    "options": {
-                      "pattern": "^✔.*",
-                      "result": {
-                        "color": "#0ca30c",
-                        "index": 0
-                      }
-                    }
-                  },
-                  {
-                    "type": "regex",
-                    "options": {
-                      "pattern": "^✖.*",
-                      "result": {
-                        "color": "#e66767",
-                        "index": 1
-                      }
-                    }
-                  }
-                ]
-              }
-            ]
-          }
-        ]
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "/^(vs previous 12 months|target)$/",
-          "values": false
-        },
-        "colorMode": "value",
-        "graphMode": "none",
-        "textMode": "value_and_name",
-        "orientation": "auto",
-        "justifyMode": "center",
-        "wideLayout": true,
-        "text": {
-          "titleSize": 11,
-          "valueSize": 15
-        }
-      },
-      "transparent": true,
-      "id": 10
     },
     {
       "type": "row",
@@ -853,7 +1345,7 @@
         "w": 24,
         "h": 1
       },
-      "id": 11
+      "id": 7
     },
     {
       "type": "timeseries",
@@ -959,7 +1451,7 @@
           "sort": "desc"
         }
       },
-      "id": 12
+      "id": 8
     },
     {
       "type": "timeseries",
@@ -1050,7 +1542,7 @@
           "sort": "desc"
         }
       },
-      "id": 13
+      "id": 9
     },
     {
       "type": "row",
@@ -1063,7 +1555,7 @@
         "w": 24,
         "h": 1
       },
-      "id": 14
+      "id": 10
     },
     {
       "type": "piechart",
@@ -1173,7 +1665,7 @@
           "mode": "single"
         }
       },
-      "id": 15
+      "id": 11
     },
     {
       "type": "barchart",
@@ -1239,7 +1731,7 @@
         "xTickLabelRotation": 0,
         "xTickLabelSpacing": 0
       },
-      "id": 16
+      "id": 12
     },
     {
       "type": "barchart",
@@ -1305,7 +1797,7 @@
         "xTickLabelRotation": 0,
         "xTickLabelSpacing": 0
       },
-      "id": 17
+      "id": 13
     },
     {
       "type": "row",
@@ -1318,7 +1810,7 @@
         "w": 24,
         "h": 1
       },
-      "id": 18
+      "id": 14
     },
     {
       "type": "barchart",
@@ -1384,7 +1876,7 @@
         "xTickLabelRotation": 0,
         "xTickLabelSpacing": 0
       },
-      "id": 19
+      "id": 15
     },
     {
       "type": "table",
@@ -1477,7 +1969,7 @@
           "show": false
         }
       },
-      "id": 20
+      "id": 16
     },
     {
       "type": "row",
@@ -1490,7 +1982,7 @@
         "w": 24,
         "h": 1
       },
-      "id": 21
+      "id": 17
     },
     {
       "type": "barchart",
@@ -1556,7 +2048,7 @@
         "xTickLabelRotation": 0,
         "xTickLabelSpacing": 0
       },
-      "id": 22
+      "id": 18
     }
   ]
 }

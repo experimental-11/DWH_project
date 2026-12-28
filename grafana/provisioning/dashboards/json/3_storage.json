@@ -526,7 +526,7 @@
           "editorMode": "code",
           "rawQuery": true,
           "format": "time_series",
-          "rawSql": "SELECT captured_at AS time, table_name AS metric, row_count AS value\nFROM audit.storage_metrics\nWHERE schema_name = 'dwh' AND table_name IN ('fact_sales', 'fact_hospital_demand') AND $__timeFilter(captured_at)\nORDER BY 1"
+          "rawSql": "SELECT captured_at AS time, table_name AS metric, row_count AS value\nFROM audit.storage_metrics\nWHERE schema_name = 'dwh' AND table_name IN ('fact_sales', 'fact_hospital_demand', 'fact_inventory_snapshot',\n      'fact_manufacturing_batch', 'fact_inbound_delivery', 'fact_sensor_reading', 'fact_thermal_exposure_hourly',\n      'fact_shipment_cold_chain') AND $__timeFilter(captured_at)\nORDER BY 1"
         }
       ],
       "fieldConfig": {

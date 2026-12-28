@@ -131,8 +131,8 @@
       "id": 1
     },
     {
-      "type": "stat",
-      "title": "Hospital demand (actual use, packs)",
+      "type": "canvas",
+      "title": "",
       "description": "Packs the hospitals actually used. The arrow is the demand growth against the previous 12 months. No target: more or less demand is not good or bad in itself",
       "datasource": {
         "type": "grafana-postgresql-datasource",
@@ -142,7 +142,7 @@
         "x": 0,
         "y": 2,
         "w": 4,
-        "h": 4
+        "h": 7
       },
       "targets": [
         {
@@ -154,59 +154,7 @@
           "editorMode": "code",
           "rawQuery": true,
           "format": "table",
-          "rawSql": "WITH r AS MATERIALIZED (\nWITH b AS (SELECT max(month_start) AS last FROM dwh.mv_hospital_service_monthly),\nc AS (SELECT sum(actual_qty) AS v FROM dwh.mv_hospital_service_monthly, b WHERE hospital_name IN ($hospital) AND month_start > b.last - interval '12 months'),\np AS (SELECT sum(actual_qty) AS v FROM dwh.mv_hospital_service_monthly, b WHERE hospital_name IN ($hospital) AND month_start > b.last - interval '24 months' AND month_start <= b.last - interval '12 months')\nSELECT to_char(c.v, 'FM999,999,990') AS \"last 12 months\",\n       CASE WHEN p.v IS NULL OR p.v = 0 THEN 'no earlier data'\n            WHEN c.v = p.v THEN '= no change'\n            WHEN c.v > p.v THEN '▲ ' || to_char(abs(100 * (c.v / p.v - 1)), 'FM9990.0') || '%' ELSE '▼ ' || to_char(abs(100 * (c.v / p.v - 1)), 'FM9990.0') || '%' END AS \"vs previous 12 months\",\n       'no target (tracked for direction)' AS \"target\"\nFROM c, p\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Hospital demand (actual use, packs)', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "fixed",
-            "fixedColor": "#1f4e78"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "/^last 12 months$/",
-          "values": false
-        },
-        "colorMode": "value",
-        "graphMode": "none",
-        "textMode": "value",
-        "justifyMode": "center",
-        "wideLayout": true,
-        "text": {
-          "valueSize": 40
-        }
-      },
-      "id": 2
-    },
-    {
-      "type": "stat",
-      "title": "",
-      "description": "Packs the hospitals actually used. The arrow is the demand growth against the previous 12 months. No target: more or less demand is not good or bad in itself",
-      "datasource": {
-        "type": "datasource",
-        "uid": "-- Dashboard --"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 6,
-        "w": 4,
-        "h": 3
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "datasource",
-            "uid": "-- Dashboard --"
-          },
-          "panelId": 2
+          "rawSql": "WITH r AS MATERIALIZED (\nWITH b AS (SELECT max(month_start) AS last FROM dwh.mv_hospital_service_monthly),\nc AS (SELECT sum(actual_qty) AS v FROM dwh.mv_hospital_service_monthly, b WHERE hospital_name IN ($hospital) AND month_start > b.last - interval '12 months'),\np AS (SELECT sum(actual_qty) AS v FROM dwh.mv_hospital_service_monthly, b WHERE hospital_name IN ($hospital) AND month_start > b.last - interval '24 months' AND month_start <= b.last - interval '12 months')\nSELECT to_char(c.v, 'FM999,999,990') AS \"last 12 months\",\n       CASE WHEN p.v IS NULL OR p.v = 0 THEN 'No earlier data to compare'\n            WHEN c.v = p.v THEN '= No change vs previous 12 months'\n            WHEN c.v > p.v THEN '▲ ' || to_char(abs(100 * (c.v::numeric / p.v - 1)), 'FM9990.0') || '%' || ' vs previous 12 months'\n            ELSE '▼ ' || to_char(abs(100 * (c.v::numeric / p.v - 1)), 'FM9990.0') || '%' || ' vs previous 12 months' END AS \"vs previous 12 months\",\n       'No target (tracked for direction)' AS \"target\"\nFROM c, p\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Hospital demand (actual use, packs)', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
         }
       ],
       "fieldConfig": {
@@ -265,30 +213,205 @@
         ]
       },
       "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
+        "inlineEditing": false,
+        "showAdvancedTypes": true,
+        "panZoom": false,
+        "infinitePan": false,
+        "root": {
+          "type": "frame",
+          "name": "Element root",
+          "elements": [
+            {
+              "type": "text",
+              "name": "label",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 3,
+                "bottom": 75,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 15,
+                "color": {
+                  "fixed": "#3d4450"
+                },
+                "text": {
+                  "mode": "fixed",
+                  "fixed": "Hospital demand (actual use, packs)",
+                  "field": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            },
+            {
+              "type": "metric-value",
+              "name": "value",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 25,
+                "bottom": 38,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 32,
+                "color": {
+                  "fixed": "#1f4e78"
+                },
+                "text": {
+                  "mode": "field",
+                  "field": "last 12 months",
+                  "fixed": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            },
+            {
+              "type": "metric-value",
+              "name": "change",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 63,
+                "bottom": 19,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 12,
+                "color": {
+                  "field": "vs previous 12 months",
+                  "fixed": "#6e7681"
+                },
+                "text": {
+                  "mode": "field",
+                  "field": "vs previous 12 months",
+                  "fixed": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            },
+            {
+              "type": "metric-value",
+              "name": "target",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 81,
+                "bottom": 2,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 12,
+                "color": {
+                  "field": "target",
+                  "fixed": "#6e7681"
+                },
+                "text": {
+                  "mode": "field",
+                  "field": "target",
+                  "fixed": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            }
           ],
-          "fields": "/^(vs previous 12 months|target)$/",
-          "values": false
-        },
-        "colorMode": "value",
-        "graphMode": "none",
-        "textMode": "value_and_name",
-        "orientation": "auto",
-        "justifyMode": "center",
-        "wideLayout": true,
-        "text": {
-          "titleSize": 11,
-          "valueSize": 15
+          "background": {
+            "color": {
+              "fixed": "transparent"
+            }
+          },
+          "border": {
+            "color": {
+              "fixed": "transparent"
+            }
+          },
+          "constraint": {
+            "horizontal": "left",
+            "vertical": "top"
+          },
+          "placement": {
+            "top": 0,
+            "left": 0,
+            "width": 100,
+            "height": 100,
+            "rotation": 0
+          }
         }
       },
-      "transparent": true,
-      "id": 3
+      "id": 2
     },
     {
-      "type": "stat",
-      "title": "Requested ÷ forecast",
+      "type": "canvas",
+      "title": "",
       "description": "requested packs / forecast packs. Target: at most 1.05 (orders up to 5% above forecast as a safety buffer; more is over-ordering)",
       "datasource": {
         "type": "grafana-postgresql-datasource",
@@ -298,7 +421,7 @@
         "x": 4,
         "y": 2,
         "w": 4,
-        "h": 4
+        "h": 7
       },
       "targets": [
         {
@@ -310,59 +433,607 @@
           "editorMode": "code",
           "rawQuery": true,
           "format": "table",
-          "rawSql": "WITH r AS MATERIALIZED (\nWITH b AS (SELECT max(month_start) AS last FROM dwh.mv_hospital_service_monthly),\nc AS (SELECT round(sum(requested_qty) / NULLIF(sum(forecast_qty), 0), 3) AS v FROM dwh.mv_hospital_service_monthly, b WHERE hospital_name IN ($hospital) AND month_start > b.last - interval '12 months'),\np AS (SELECT round(sum(requested_qty) / NULLIF(sum(forecast_qty), 0), 3) AS v FROM dwh.mv_hospital_service_monthly, b WHERE hospital_name IN ($hospital) AND month_start > b.last - interval '24 months' AND month_start <= b.last - interval '12 months')\nSELECT to_char(c.v, 'FM0.000') AS \"last 12 months\",\n       CASE WHEN p.v IS NULL OR p.v = 0 THEN 'no earlier data'\n            WHEN c.v = p.v THEN '= no change'\n            WHEN c.v > p.v THEN '▲ ' || to_char(abs(c.v - p.v), 'FM0.000') ELSE '▼ ' || to_char(abs(c.v - p.v), 'FM0.000') END AS \"vs previous 12 months\",\n       CASE WHEN c.v <= 1.05 THEN '✔ met: ≤ 1.05' ELSE '✖ missed: ≤ 1.05' END AS \"target\"\nFROM c, p\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Requested ÷ forecast', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
+          "rawSql": "WITH r AS MATERIALIZED (\nWITH b AS (SELECT max(month_start) AS last FROM dwh.mv_hospital_service_monthly),\nc AS (SELECT round(sum(requested_qty) / NULLIF(sum(forecast_qty), 0), 3) AS v FROM dwh.mv_hospital_service_monthly, b WHERE hospital_name IN ($hospital) AND month_start > b.last - interval '12 months'),\np AS (SELECT round(sum(requested_qty) / NULLIF(sum(forecast_qty), 0), 3) AS v FROM dwh.mv_hospital_service_monthly, b WHERE hospital_name IN ($hospital) AND month_start > b.last - interval '24 months' AND month_start <= b.last - interval '12 months')\nSELECT to_char(c.v, 'FM0.000') AS \"last 12 months\",\n       CASE WHEN p.v IS NULL OR p.v = 0 THEN 'No earlier data to compare'\n            WHEN c.v = p.v THEN '= No change vs previous 12 months'\n            WHEN c.v > p.v THEN '▲ ' || to_char(abs(c.v - p.v), 'FM0.000') || ' vs previous 12 months'\n            ELSE '▼ ' || to_char(abs(c.v - p.v), 'FM0.000') || ' vs previous 12 months' END AS \"vs previous 12 months\",\n       CASE WHEN c.v <= 1.05 THEN '✔ Target met: ≤ 1.05' ELSE '✖ Target missed: ≤ 1.05' END AS \"target\"\nFROM c, p\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Requested ÷ forecast', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
         }
       ],
       "fieldConfig": {
         "defaults": {
           "color": {
             "mode": "fixed",
-            "fixedColor": "#1f4e78"
+            "fixedColor": "#6e7681"
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "vs previous 12 months"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^▼.*",
+                      "result": {
+                        "color": "#0ca30c",
+                        "index": 0
+                      }
+                    }
+                  },
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^▲.*",
+                      "result": {
+                        "color": "#e66767",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "target"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^✔.*",
+                      "result": {
+                        "color": "#0ca30c",
+                        "index": 0
+                      }
+                    }
+                  },
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^✖.*",
+                      "result": {
+                        "color": "#e66767",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
       },
       "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
+        "inlineEditing": false,
+        "showAdvancedTypes": true,
+        "panZoom": false,
+        "infinitePan": false,
+        "root": {
+          "type": "frame",
+          "name": "Element root",
+          "elements": [
+            {
+              "type": "text",
+              "name": "label",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 3,
+                "bottom": 75,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 15,
+                "color": {
+                  "fixed": "#3d4450"
+                },
+                "text": {
+                  "mode": "fixed",
+                  "fixed": "Requested ÷ forecast",
+                  "field": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            },
+            {
+              "type": "metric-value",
+              "name": "value",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 25,
+                "bottom": 38,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 32,
+                "color": {
+                  "fixed": "#1f4e78"
+                },
+                "text": {
+                  "mode": "field",
+                  "field": "last 12 months",
+                  "fixed": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            },
+            {
+              "type": "metric-value",
+              "name": "change",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 63,
+                "bottom": 19,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 12,
+                "color": {
+                  "field": "vs previous 12 months",
+                  "fixed": "#6e7681"
+                },
+                "text": {
+                  "mode": "field",
+                  "field": "vs previous 12 months",
+                  "fixed": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            },
+            {
+              "type": "metric-value",
+              "name": "target",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 81,
+                "bottom": 2,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 12,
+                "color": {
+                  "field": "target",
+                  "fixed": "#6e7681"
+                },
+                "text": {
+                  "mode": "field",
+                  "field": "target",
+                  "fixed": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            }
           ],
-          "fields": "/^last 12 months$/",
-          "values": false
+          "background": {
+            "color": {
+              "fixed": "transparent"
+            }
+          },
+          "border": {
+            "color": {
+              "fixed": "transparent"
+            }
+          },
+          "constraint": {
+            "horizontal": "left",
+            "vertical": "top"
+          },
+          "placement": {
+            "top": 0,
+            "left": 0,
+            "width": 100,
+            "height": 100,
+            "rotation": 0
+          }
+        }
+      },
+      "id": 3
+    },
+    {
+      "type": "canvas",
+      "title": "",
+      "description": "actual consumption / forecast packs. Target: between 0.95 and 1.05: in total, the forecast is within 5% of what was really used (direction of the error)",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "pharma_dwh"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 2,
+        "w": 4,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pharma_dwh"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH r AS MATERIALIZED (\nWITH b AS (SELECT max(month_start) AS last FROM dwh.mv_hospital_service_monthly),\nc AS (SELECT round(sum(actual_qty) / NULLIF(sum(forecast_qty), 0), 3) AS v FROM dwh.mv_hospital_service_monthly, b WHERE hospital_name IN ($hospital) AND month_start > b.last - interval '12 months'),\np AS (SELECT round(sum(actual_qty) / NULLIF(sum(forecast_qty), 0), 3) AS v FROM dwh.mv_hospital_service_monthly, b WHERE hospital_name IN ($hospital) AND month_start > b.last - interval '24 months' AND month_start <= b.last - interval '12 months')\nSELECT to_char(c.v, 'FM0.000') AS \"last 12 months\",\n       CASE WHEN p.v IS NULL OR p.v = 0 THEN 'No earlier data to compare'\n            WHEN c.v = p.v THEN '= No change vs previous 12 months'\n            WHEN c.v > p.v THEN '▲ ' || to_char(abs(c.v - p.v), 'FM0.000') || ' vs previous 12 months'\n            ELSE '▼ ' || to_char(abs(c.v - p.v), 'FM0.000') || ' vs previous 12 months' END AS \"vs previous 12 months\",\n       CASE WHEN c.v BETWEEN 0.95 AND 1.05 THEN '✔ Target met: 0.95 - 1.05' ELSE '✖ Target missed: 0.95 - 1.05' END AS \"target\"\nFROM c, p\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Forecast accuracy (actual use ÷ forecast)', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#6e7681"
+          }
         },
-        "colorMode": "value",
-        "graphMode": "none",
-        "textMode": "value",
-        "justifyMode": "center",
-        "wideLayout": true,
-        "text": {
-          "valueSize": 40
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "vs previous 12 months"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^▼.*",
+                      "result": {
+                        "color": "#0ca30c",
+                        "index": 0
+                      }
+                    }
+                  },
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^▲.*",
+                      "result": {
+                        "color": "#e66767",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "target"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^✔.*",
+                      "result": {
+                        "color": "#0ca30c",
+                        "index": 0
+                      }
+                    }
+                  },
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^✖.*",
+                      "result": {
+                        "color": "#e66767",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "inlineEditing": false,
+        "showAdvancedTypes": true,
+        "panZoom": false,
+        "infinitePan": false,
+        "root": {
+          "type": "frame",
+          "name": "Element root",
+          "elements": [
+            {
+              "type": "text",
+              "name": "label",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 3,
+                "bottom": 75,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 15,
+                "color": {
+                  "fixed": "#3d4450"
+                },
+                "text": {
+                  "mode": "fixed",
+                  "fixed": "Forecast accuracy (actual use ÷ forecast)",
+                  "field": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            },
+            {
+              "type": "metric-value",
+              "name": "value",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 25,
+                "bottom": 38,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 32,
+                "color": {
+                  "fixed": "#1f4e78"
+                },
+                "text": {
+                  "mode": "field",
+                  "field": "last 12 months",
+                  "fixed": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            },
+            {
+              "type": "metric-value",
+              "name": "change",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 63,
+                "bottom": 19,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 12,
+                "color": {
+                  "field": "vs previous 12 months",
+                  "fixed": "#6e7681"
+                },
+                "text": {
+                  "mode": "field",
+                  "field": "vs previous 12 months",
+                  "fixed": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            },
+            {
+              "type": "metric-value",
+              "name": "target",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 81,
+                "bottom": 2,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 12,
+                "color": {
+                  "field": "target",
+                  "fixed": "#6e7681"
+                },
+                "text": {
+                  "mode": "field",
+                  "field": "target",
+                  "fixed": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            }
+          ],
+          "background": {
+            "color": {
+              "fixed": "transparent"
+            }
+          },
+          "border": {
+            "color": {
+              "fixed": "transparent"
+            }
+          },
+          "constraint": {
+            "horizontal": "left",
+            "vertical": "top"
+          },
+          "placement": {
+            "top": 0,
+            "left": 0,
+            "width": 100,
+            "height": 100,
+            "rotation": 0
+          }
         }
       },
       "id": 4
     },
     {
-      "type": "stat",
+      "type": "canvas",
       "title": "",
-      "description": "requested packs / forecast packs. Target: at most 1.05 (orders up to 5% above forecast as a safety buffer; more is over-ordering)",
+      "description": "Weighted absolute percentage error: the size of every forecast miss (hospital x medicine x month), added up without letting misses in opposite directions cancel, divided by actual use. Target: at most 10%",
       "datasource": {
-        "type": "datasource",
-        "uid": "-- Dashboard --"
+        "type": "grafana-postgresql-datasource",
+        "uid": "pharma_dwh"
       },
       "gridPos": {
-        "x": 4,
-        "y": 6,
+        "x": 12,
+        "y": 2,
         "w": 4,
-        "h": 3
+        "h": 7
       },
       "targets": [
         {
           "refId": "A",
           "datasource": {
-            "type": "datasource",
-            "uid": "-- Dashboard --"
+            "type": "grafana-postgresql-datasource",
+            "uid": "pharma_dwh"
           },
-          "panelId": 4
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH r AS MATERIALIZED (\nWITH b AS (SELECT max(month_start) AS last FROM dwh.mv_hospital_service_monthly),\nc AS (SELECT round(100 * sum(abs_error_qty) / NULLIF(sum(actual_qty), 0), 2) AS v FROM dwh.mv_hospital_service_monthly, b WHERE hospital_name IN ($hospital) AND month_start > b.last - interval '12 months'),\np AS (SELECT round(100 * sum(abs_error_qty) / NULLIF(sum(actual_qty), 0), 2) AS v FROM dwh.mv_hospital_service_monthly, b WHERE hospital_name IN ($hospital) AND month_start > b.last - interval '24 months' AND month_start <= b.last - interval '12 months')\nSELECT to_char(c.v, 'FM990.0\"%\"') AS \"last 12 months\",\n       CASE WHEN p.v IS NULL OR p.v = 0 THEN 'No earlier data to compare'\n            WHEN c.v = p.v THEN '= No change vs previous 12 months'\n            WHEN c.v > p.v THEN '▲ ' || to_char(abs(c.v - p.v), 'FM990.0') || ' pts' || ' vs previous 12 months'\n            ELSE '▼ ' || to_char(abs(c.v - p.v), 'FM990.0') || ' pts' || ' vs previous 12 months' END AS \"vs previous 12 months\",\n       CASE WHEN c.v <= 10 THEN '✔ Target met: ≤ 10%' ELSE '✖ Target missed: ≤ 10%' END AS \"target\"\nFROM c, p\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Forecast error (WAPE)', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
         }
       ],
       "fieldConfig": {
@@ -442,40 +1113,215 @@
         ]
       },
       "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
+        "inlineEditing": false,
+        "showAdvancedTypes": true,
+        "panZoom": false,
+        "infinitePan": false,
+        "root": {
+          "type": "frame",
+          "name": "Element root",
+          "elements": [
+            {
+              "type": "text",
+              "name": "label",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 3,
+                "bottom": 75,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 15,
+                "color": {
+                  "fixed": "#3d4450"
+                },
+                "text": {
+                  "mode": "fixed",
+                  "fixed": "Forecast error (WAPE)",
+                  "field": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            },
+            {
+              "type": "metric-value",
+              "name": "value",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 25,
+                "bottom": 38,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 32,
+                "color": {
+                  "fixed": "#1f4e78"
+                },
+                "text": {
+                  "mode": "field",
+                  "field": "last 12 months",
+                  "fixed": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            },
+            {
+              "type": "metric-value",
+              "name": "change",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 63,
+                "bottom": 19,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 12,
+                "color": {
+                  "field": "vs previous 12 months",
+                  "fixed": "#6e7681"
+                },
+                "text": {
+                  "mode": "field",
+                  "field": "vs previous 12 months",
+                  "fixed": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            },
+            {
+              "type": "metric-value",
+              "name": "target",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 81,
+                "bottom": 2,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 12,
+                "color": {
+                  "field": "target",
+                  "fixed": "#6e7681"
+                },
+                "text": {
+                  "mode": "field",
+                  "field": "target",
+                  "fixed": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            }
           ],
-          "fields": "/^(vs previous 12 months|target)$/",
-          "values": false
-        },
-        "colorMode": "value",
-        "graphMode": "none",
-        "textMode": "value_and_name",
-        "orientation": "auto",
-        "justifyMode": "center",
-        "wideLayout": true,
-        "text": {
-          "titleSize": 11,
-          "valueSize": 15
+          "background": {
+            "color": {
+              "fixed": "transparent"
+            }
+          },
+          "border": {
+            "color": {
+              "fixed": "transparent"
+            }
+          },
+          "constraint": {
+            "horizontal": "left",
+            "vertical": "top"
+          },
+          "placement": {
+            "top": 0,
+            "left": 0,
+            "width": 100,
+            "height": 100,
+            "rotation": 0
+          }
         }
       },
-      "transparent": true,
       "id": 5
     },
     {
-      "type": "stat",
-      "title": "Forecast accuracy (actual use ÷ forecast)",
-      "description": "actual consumption / forecast packs. Target: between 0.95 and 1.05: in total, the forecast is within 5% of what was really used (direction of the error)",
+      "type": "canvas",
+      "title": "",
+      "description": "Hospital demand that could not be supplied. Target: 0, because every unfulfilled pack is a patient waiting",
       "datasource": {
         "type": "grafana-postgresql-datasource",
         "uid": "pharma_dwh"
       },
       "gridPos": {
-        "x": 8,
+        "x": 16,
         "y": 2,
         "w": 4,
-        "h": 4
+        "h": 7
       },
       "targets": [
         {
@@ -487,59 +1333,307 @@
           "editorMode": "code",
           "rawQuery": true,
           "format": "table",
-          "rawSql": "WITH r AS MATERIALIZED (\nWITH b AS (SELECT max(month_start) AS last FROM dwh.mv_hospital_service_monthly),\nc AS (SELECT round(sum(actual_qty) / NULLIF(sum(forecast_qty), 0), 3) AS v FROM dwh.mv_hospital_service_monthly, b WHERE hospital_name IN ($hospital) AND month_start > b.last - interval '12 months'),\np AS (SELECT round(sum(actual_qty) / NULLIF(sum(forecast_qty), 0), 3) AS v FROM dwh.mv_hospital_service_monthly, b WHERE hospital_name IN ($hospital) AND month_start > b.last - interval '24 months' AND month_start <= b.last - interval '12 months')\nSELECT to_char(c.v, 'FM0.000') AS \"last 12 months\",\n       CASE WHEN p.v IS NULL OR p.v = 0 THEN 'no earlier data'\n            WHEN c.v = p.v THEN '= no change'\n            WHEN c.v > p.v THEN '▲ ' || to_char(abs(c.v - p.v), 'FM0.000') ELSE '▼ ' || to_char(abs(c.v - p.v), 'FM0.000') END AS \"vs previous 12 months\",\n       CASE WHEN c.v BETWEEN 0.95 AND 1.05 THEN '✔ met: 0.95 - 1.05' ELSE '✖ missed: 0.95 - 1.05' END AS \"target\"\nFROM c, p\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Forecast accuracy (actual use ÷ forecast)', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
+          "rawSql": "WITH r AS MATERIALIZED (\nWITH b AS (SELECT max(month_start) AS last FROM dwh.mv_hospital_service_monthly),\nc AS (SELECT sum(unfulfilled_qty) AS v FROM dwh.mv_hospital_service_monthly, b WHERE hospital_name IN ($hospital) AND month_start > b.last - interval '12 months'),\np AS (SELECT sum(unfulfilled_qty) AS v FROM dwh.mv_hospital_service_monthly, b WHERE hospital_name IN ($hospital) AND month_start > b.last - interval '24 months' AND month_start <= b.last - interval '12 months')\nSELECT to_char(c.v, 'FM999,999,990') AS \"last 12 months\",\n       CASE WHEN p.v IS NULL OR p.v = 0 THEN 'No earlier data to compare'\n            WHEN c.v = p.v THEN '= No change vs previous 12 months'\n            WHEN c.v > p.v THEN '▲ ' || to_char(abs(100 * (c.v::numeric / p.v - 1)), 'FM9990.0') || '%' || ' vs previous 12 months'\n            ELSE '▼ ' || to_char(abs(100 * (c.v::numeric / p.v - 1)), 'FM9990.0') || '%' || ' vs previous 12 months' END AS \"vs previous 12 months\",\n       CASE WHEN c.v = 0 THEN '✔ Target met: 0' ELSE '✖ Target missed: 0' END AS \"target\"\nFROM c, p\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Unfulfilled packs', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
         }
       ],
       "fieldConfig": {
         "defaults": {
           "color": {
             "mode": "fixed",
-            "fixedColor": "#1f4e78"
+            "fixedColor": "#6e7681"
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "vs previous 12 months"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^▼.*",
+                      "result": {
+                        "color": "#0ca30c",
+                        "index": 0
+                      }
+                    }
+                  },
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^▲.*",
+                      "result": {
+                        "color": "#e66767",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "target"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^✔.*",
+                      "result": {
+                        "color": "#0ca30c",
+                        "index": 0
+                      }
+                    }
+                  },
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^✖.*",
+                      "result": {
+                        "color": "#e66767",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
       },
       "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
+        "inlineEditing": false,
+        "showAdvancedTypes": true,
+        "panZoom": false,
+        "infinitePan": false,
+        "root": {
+          "type": "frame",
+          "name": "Element root",
+          "elements": [
+            {
+              "type": "text",
+              "name": "label",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 3,
+                "bottom": 75,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 15,
+                "color": {
+                  "fixed": "#3d4450"
+                },
+                "text": {
+                  "mode": "fixed",
+                  "fixed": "Unfulfilled packs",
+                  "field": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            },
+            {
+              "type": "metric-value",
+              "name": "value",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 25,
+                "bottom": 38,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 32,
+                "color": {
+                  "fixed": "#1f4e78"
+                },
+                "text": {
+                  "mode": "field",
+                  "field": "last 12 months",
+                  "fixed": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            },
+            {
+              "type": "metric-value",
+              "name": "change",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 63,
+                "bottom": 19,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 12,
+                "color": {
+                  "field": "vs previous 12 months",
+                  "fixed": "#6e7681"
+                },
+                "text": {
+                  "mode": "field",
+                  "field": "vs previous 12 months",
+                  "fixed": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            },
+            {
+              "type": "metric-value",
+              "name": "target",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 81,
+                "bottom": 2,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 12,
+                "color": {
+                  "field": "target",
+                  "fixed": "#6e7681"
+                },
+                "text": {
+                  "mode": "field",
+                  "field": "target",
+                  "fixed": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            }
           ],
-          "fields": "/^last 12 months$/",
-          "values": false
-        },
-        "colorMode": "value",
-        "graphMode": "none",
-        "textMode": "value",
-        "justifyMode": "center",
-        "wideLayout": true,
-        "text": {
-          "valueSize": 40
+          "background": {
+            "color": {
+              "fixed": "transparent"
+            }
+          },
+          "border": {
+            "color": {
+              "fixed": "transparent"
+            }
+          },
+          "constraint": {
+            "horizontal": "left",
+            "vertical": "top"
+          },
+          "placement": {
+            "top": 0,
+            "left": 0,
+            "width": 100,
+            "height": 100,
+            "rotation": 0
+          }
         }
       },
       "id": 6
     },
     {
-      "type": "stat",
+      "type": "canvas",
       "title": "",
-      "description": "actual consumption / forecast packs. Target: between 0.95 and 1.05: in total, the forecast is within 5% of what was really used (direction of the error)",
+      "description": "How many refrigerated (expensive, perishable) medicines are among the 10 slowest sellers. Target: 0, because these are the costliest expiry risks",
       "datasource": {
-        "type": "datasource",
-        "uid": "-- Dashboard --"
+        "type": "grafana-postgresql-datasource",
+        "uid": "pharma_dwh"
       },
       "gridPos": {
-        "x": 8,
-        "y": 6,
+        "x": 20,
+        "y": 2,
         "w": 4,
-        "h": 3
+        "h": 7
       },
       "targets": [
         {
           "refId": "A",
           "datasource": {
-            "type": "datasource",
-            "uid": "-- Dashboard --"
+            "type": "grafana-postgresql-datasource",
+            "uid": "pharma_dwh"
           },
-          "panelId": 6
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH r AS MATERIALIZED (\nWITH b AS (SELECT max(month_start) AS last FROM dwh.mv_medicine_monthly),\nc AS (\nSELECT count(*) FILTER (WHERE z.cold) AS v FROM (\n  SELECT m.is_cold_chain AS cold, COALESCE(sum(s.units_sold), 0) AS packs\n  FROM dwh.dim_medicine m CROSS JOIN b\n  LEFT JOIN dwh.mv_medicine_monthly s ON s.medicine_id = m.medicine_id AND s.channel_name IN ($channel)\n       AND month_start > b.last - interval '12 months'\n  WHERE m.is_current GROUP BY m.medicine_id, m.is_cold_chain ORDER BY packs, m.medicine_id LIMIT 10) z, b),\np AS (\nSELECT count(*) FILTER (WHERE z.cold) AS v FROM (\n  SELECT m.is_cold_chain AS cold, COALESCE(sum(s.units_sold), 0) AS packs\n  FROM dwh.dim_medicine m CROSS JOIN b\n  LEFT JOIN dwh.mv_medicine_monthly s ON s.medicine_id = m.medicine_id AND s.channel_name IN ($channel)\n       AND month_start > b.last - interval '24 months' AND month_start <= b.last - interval '12 months'\n  WHERE m.is_current GROUP BY m.medicine_id, m.is_cold_chain ORDER BY packs, m.medicine_id LIMIT 10) z, b)\nSELECT to_char(c.v, 'FM990') AS \"last 12 months\",\n       CASE WHEN p.v IS NULL OR p.v = 0 THEN 'No earlier data to compare'\n            WHEN c.v = p.v THEN '= No change vs previous 12 months'\n            WHEN c.v > p.v THEN '▲ ' || to_char(abs(c.v - p.v), 'FM990') || ' vs previous 12 months'\n            ELSE '▼ ' || to_char(abs(c.v - p.v), 'FM990') || ' vs previous 12 months' END AS \"vs previous 12 months\",\n       CASE WHEN c.v = 0 THEN '✔ Target met: 0' ELSE '✖ Target missed: 0' END AS \"target\"\nFROM c, p\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Cold-chain medicines among the 10 slowest sellers', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
         }
       ],
       "fieldConfig": {
@@ -619,557 +1713,201 @@
         ]
       },
       "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
+        "inlineEditing": false,
+        "showAdvancedTypes": true,
+        "panZoom": false,
+        "infinitePan": false,
+        "root": {
+          "type": "frame",
+          "name": "Element root",
+          "elements": [
+            {
+              "type": "text",
+              "name": "label",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 3,
+                "bottom": 75,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 15,
+                "color": {
+                  "fixed": "#3d4450"
+                },
+                "text": {
+                  "mode": "fixed",
+                  "fixed": "Cold-chain medicines among the 10 slowest sellers",
+                  "field": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            },
+            {
+              "type": "metric-value",
+              "name": "value",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 25,
+                "bottom": 38,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 32,
+                "color": {
+                  "fixed": "#1f4e78"
+                },
+                "text": {
+                  "mode": "field",
+                  "field": "last 12 months",
+                  "fixed": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            },
+            {
+              "type": "metric-value",
+              "name": "change",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 63,
+                "bottom": 19,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 12,
+                "color": {
+                  "field": "vs previous 12 months",
+                  "fixed": "#6e7681"
+                },
+                "text": {
+                  "mode": "field",
+                  "field": "vs previous 12 months",
+                  "fixed": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            },
+            {
+              "type": "metric-value",
+              "name": "target",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 81,
+                "bottom": 2,
+                "left": 2,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "center",
+                "valign": "middle",
+                "size": 12,
+                "color": {
+                  "field": "target",
+                  "fixed": "#6e7681"
+                },
+                "text": {
+                  "mode": "field",
+                  "field": "target",
+                  "fixed": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
+            }
           ],
-          "fields": "/^(vs previous 12 months|target)$/",
-          "values": false
-        },
-        "colorMode": "value",
-        "graphMode": "none",
-        "textMode": "value_and_name",
-        "orientation": "auto",
-        "justifyMode": "center",
-        "wideLayout": true,
-        "text": {
-          "titleSize": 11,
-          "valueSize": 15
+          "background": {
+            "color": {
+              "fixed": "transparent"
+            }
+          },
+          "border": {
+            "color": {
+              "fixed": "transparent"
+            }
+          },
+          "constraint": {
+            "horizontal": "left",
+            "vertical": "top"
+          },
+          "placement": {
+            "top": 0,
+            "left": 0,
+            "width": 100,
+            "height": 100,
+            "rotation": 0
+          }
         }
       },
-      "transparent": true,
       "id": 7
-    },
-    {
-      "type": "stat",
-      "title": "Forecast error (WAPE)",
-      "description": "Weighted absolute percentage error: the size of every forecast miss (hospital x medicine x month), added up without letting misses in opposite directions cancel, divided by actual use. Target: at most 10%",
-      "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "pharma_dwh"
-      },
-      "gridPos": {
-        "x": 12,
-        "y": 2,
-        "w": 4,
-        "h": 4
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "grafana-postgresql-datasource",
-            "uid": "pharma_dwh"
-          },
-          "editorMode": "code",
-          "rawQuery": true,
-          "format": "table",
-          "rawSql": "WITH r AS MATERIALIZED (\nWITH b AS (SELECT max(month_start) AS last FROM dwh.mv_hospital_service_monthly),\nc AS (SELECT round(100 * sum(abs_error_qty) / NULLIF(sum(actual_qty), 0), 2) AS v FROM dwh.mv_hospital_service_monthly, b WHERE hospital_name IN ($hospital) AND month_start > b.last - interval '12 months'),\np AS (SELECT round(100 * sum(abs_error_qty) / NULLIF(sum(actual_qty), 0), 2) AS v FROM dwh.mv_hospital_service_monthly, b WHERE hospital_name IN ($hospital) AND month_start > b.last - interval '24 months' AND month_start <= b.last - interval '12 months')\nSELECT to_char(c.v, 'FM990.0\"%\"') AS \"last 12 months\",\n       CASE WHEN p.v IS NULL OR p.v = 0 THEN 'no earlier data'\n            WHEN c.v = p.v THEN '= no change'\n            WHEN c.v > p.v THEN '▲ ' || to_char(abs(c.v - p.v), 'FM990.0') || ' pts' ELSE '▼ ' || to_char(abs(c.v - p.v), 'FM990.0') || ' pts' END AS \"vs previous 12 months\",\n       CASE WHEN c.v <= 10 THEN '✔ met: ≤ 10%' ELSE '✖ missed: ≤ 10%' END AS \"target\"\nFROM c, p\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Forecast error (WAPE)', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "fixed",
-            "fixedColor": "#1f4e78"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "/^last 12 months$/",
-          "values": false
-        },
-        "colorMode": "value",
-        "graphMode": "none",
-        "textMode": "value",
-        "justifyMode": "center",
-        "wideLayout": true,
-        "text": {
-          "valueSize": 40
-        }
-      },
-      "id": 8
-    },
-    {
-      "type": "stat",
-      "title": "",
-      "description": "Weighted absolute percentage error: the size of every forecast miss (hospital x medicine x month), added up without letting misses in opposite directions cancel, divided by actual use. Target: at most 10%",
-      "datasource": {
-        "type": "datasource",
-        "uid": "-- Dashboard --"
-      },
-      "gridPos": {
-        "x": 12,
-        "y": 6,
-        "w": 4,
-        "h": 3
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "datasource",
-            "uid": "-- Dashboard --"
-          },
-          "panelId": 8
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "fixed",
-            "fixedColor": "#6e7681"
-          }
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "vs previous 12 months"
-            },
-            "properties": [
-              {
-                "id": "mappings",
-                "value": [
-                  {
-                    "type": "regex",
-                    "options": {
-                      "pattern": "^▼.*",
-                      "result": {
-                        "color": "#0ca30c",
-                        "index": 0
-                      }
-                    }
-                  },
-                  {
-                    "type": "regex",
-                    "options": {
-                      "pattern": "^▲.*",
-                      "result": {
-                        "color": "#e66767",
-                        "index": 1
-                      }
-                    }
-                  }
-                ]
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "target"
-            },
-            "properties": [
-              {
-                "id": "mappings",
-                "value": [
-                  {
-                    "type": "regex",
-                    "options": {
-                      "pattern": "^✔.*",
-                      "result": {
-                        "color": "#0ca30c",
-                        "index": 0
-                      }
-                    }
-                  },
-                  {
-                    "type": "regex",
-                    "options": {
-                      "pattern": "^✖.*",
-                      "result": {
-                        "color": "#e66767",
-                        "index": 1
-                      }
-                    }
-                  }
-                ]
-              }
-            ]
-          }
-        ]
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "/^(vs previous 12 months|target)$/",
-          "values": false
-        },
-        "colorMode": "value",
-        "graphMode": "none",
-        "textMode": "value_and_name",
-        "orientation": "auto",
-        "justifyMode": "center",
-        "wideLayout": true,
-        "text": {
-          "titleSize": 11,
-          "valueSize": 15
-        }
-      },
-      "transparent": true,
-      "id": 9
-    },
-    {
-      "type": "stat",
-      "title": "Unfulfilled packs",
-      "description": "Hospital demand that could not be supplied. Target: 0, because every unfulfilled pack is a patient waiting",
-      "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "pharma_dwh"
-      },
-      "gridPos": {
-        "x": 16,
-        "y": 2,
-        "w": 4,
-        "h": 4
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "grafana-postgresql-datasource",
-            "uid": "pharma_dwh"
-          },
-          "editorMode": "code",
-          "rawQuery": true,
-          "format": "table",
-          "rawSql": "WITH r AS MATERIALIZED (\nWITH b AS (SELECT max(month_start) AS last FROM dwh.mv_hospital_service_monthly),\nc AS (SELECT sum(unfulfilled_qty) AS v FROM dwh.mv_hospital_service_monthly, b WHERE hospital_name IN ($hospital) AND month_start > b.last - interval '12 months'),\np AS (SELECT sum(unfulfilled_qty) AS v FROM dwh.mv_hospital_service_monthly, b WHERE hospital_name IN ($hospital) AND month_start > b.last - interval '24 months' AND month_start <= b.last - interval '12 months')\nSELECT to_char(c.v, 'FM999,999,990') AS \"last 12 months\",\n       CASE WHEN p.v IS NULL OR p.v = 0 THEN 'no earlier data'\n            WHEN c.v = p.v THEN '= no change'\n            WHEN c.v > p.v THEN '▲ ' || to_char(abs(100 * (c.v / p.v - 1)), 'FM9990.0') || '%' ELSE '▼ ' || to_char(abs(100 * (c.v / p.v - 1)), 'FM9990.0') || '%' END AS \"vs previous 12 months\",\n       CASE WHEN c.v = 0 THEN '✔ met: 0' ELSE '✖ missed: 0' END AS \"target\"\nFROM c, p\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Unfulfilled packs', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "fixed",
-            "fixedColor": "#1f4e78"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "/^last 12 months$/",
-          "values": false
-        },
-        "colorMode": "value",
-        "graphMode": "none",
-        "textMode": "value",
-        "justifyMode": "center",
-        "wideLayout": true,
-        "text": {
-          "valueSize": 40
-        }
-      },
-      "id": 10
-    },
-    {
-      "type": "stat",
-      "title": "",
-      "description": "Hospital demand that could not be supplied. Target: 0, because every unfulfilled pack is a patient waiting",
-      "datasource": {
-        "type": "datasource",
-        "uid": "-- Dashboard --"
-      },
-      "gridPos": {
-        "x": 16,
-        "y": 6,
-        "w": 4,
-        "h": 3
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "datasource",
-            "uid": "-- Dashboard --"
-          },
-          "panelId": 10
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "fixed",
-            "fixedColor": "#6e7681"
-          }
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "vs previous 12 months"
-            },
-            "properties": [
-              {
-                "id": "mappings",
-                "value": [
-                  {
-                    "type": "regex",
-                    "options": {
-                      "pattern": "^▼.*",
-                      "result": {
-                        "color": "#0ca30c",
-                        "index": 0
-                      }
-                    }
-                  },
-                  {
-                    "type": "regex",
-                    "options": {
-                      "pattern": "^▲.*",
-                      "result": {
-                        "color": "#e66767",
-                        "index": 1
-                      }
-                    }
-                  }
-                ]
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "target"
-            },
-            "properties": [
-              {
-                "id": "mappings",
-                "value": [
-                  {
-                    "type": "regex",
-                    "options": {
-                      "pattern": "^✔.*",
-                      "result": {
-                        "color": "#0ca30c",
-                        "index": 0
-                      }
-                    }
-                  },
-                  {
-                    "type": "regex",
-                    "options": {
-                      "pattern": "^✖.*",
-                      "result": {
-                        "color": "#e66767",
-                        "index": 1
-                      }
-                    }
-                  }
-                ]
-              }
-            ]
-          }
-        ]
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "/^(vs previous 12 months|target)$/",
-          "values": false
-        },
-        "colorMode": "value",
-        "graphMode": "none",
-        "textMode": "value_and_name",
-        "orientation": "auto",
-        "justifyMode": "center",
-        "wideLayout": true,
-        "text": {
-          "titleSize": 11,
-          "valueSize": 15
-        }
-      },
-      "transparent": true,
-      "id": 11
-    },
-    {
-      "type": "stat",
-      "title": "Cold-chain medicines among the 10 slowest sellers",
-      "description": "How many refrigerated (expensive, perishable) medicines are among the 10 slowest sellers. Target: 0, because these are the costliest expiry risks",
-      "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "pharma_dwh"
-      },
-      "gridPos": {
-        "x": 20,
-        "y": 2,
-        "w": 4,
-        "h": 4
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "grafana-postgresql-datasource",
-            "uid": "pharma_dwh"
-          },
-          "editorMode": "code",
-          "rawQuery": true,
-          "format": "table",
-          "rawSql": "WITH r AS MATERIALIZED (\nWITH b AS (SELECT max(month_start) AS last FROM dwh.mv_medicine_monthly),\nc AS (\nSELECT count(*) FILTER (WHERE z.cold) AS v FROM (\n  SELECT m.is_cold_chain AS cold, COALESCE(sum(s.units_sold), 0) AS packs\n  FROM dwh.dim_medicine m CROSS JOIN b\n  LEFT JOIN dwh.mv_medicine_monthly s ON s.medicine_id = m.medicine_id AND s.channel_name IN ($channel)\n       AND month_start > b.last - interval '12 months'\n  WHERE m.is_current GROUP BY m.medicine_id, m.is_cold_chain ORDER BY packs, m.medicine_id LIMIT 10) z, b),\np AS (\nSELECT count(*) FILTER (WHERE z.cold) AS v FROM (\n  SELECT m.is_cold_chain AS cold, COALESCE(sum(s.units_sold), 0) AS packs\n  FROM dwh.dim_medicine m CROSS JOIN b\n  LEFT JOIN dwh.mv_medicine_monthly s ON s.medicine_id = m.medicine_id AND s.channel_name IN ($channel)\n       AND month_start > b.last - interval '24 months' AND month_start <= b.last - interval '12 months'\n  WHERE m.is_current GROUP BY m.medicine_id, m.is_cold_chain ORDER BY packs, m.medicine_id LIMIT 10) z, b)\nSELECT to_char(c.v, 'FM990') AS \"last 12 months\",\n       CASE WHEN p.v IS NULL OR p.v = 0 THEN 'no earlier data'\n            WHEN c.v = p.v THEN '= no change'\n            WHEN c.v > p.v THEN '▲ ' || to_char(abs(c.v - p.v), 'FM990') ELSE '▼ ' || to_char(abs(c.v - p.v), 'FM990') END AS \"vs previous 12 months\",\n       CASE WHEN c.v = 0 THEN '✔ met: 0' ELSE '✖ missed: 0' END AS \"target\"\nFROM c, p\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Cold-chain medicines among the 10 slowest sellers', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "fixed",
-            "fixedColor": "#1f4e78"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "/^last 12 months$/",
-          "values": false
-        },
-        "colorMode": "value",
-        "graphMode": "none",
-        "textMode": "value",
-        "justifyMode": "center",
-        "wideLayout": true,
-        "text": {
-          "valueSize": 40
-        }
-      },
-      "id": 12
-    },
-    {
-      "type": "stat",
-      "title": "",
-      "description": "How many refrigerated (expensive, perishable) medicines are among the 10 slowest sellers. Target: 0, because these are the costliest expiry risks",
-      "datasource": {
-        "type": "datasource",
-        "uid": "-- Dashboard --"
-      },
-      "gridPos": {
-        "x": 20,
-        "y": 6,
-        "w": 4,
-        "h": 3
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "datasource",
-            "uid": "-- Dashboard --"
-          },
-          "panelId": 12
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "fixed",
-            "fixedColor": "#6e7681"
-          }
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "vs previous 12 months"
-            },
-            "properties": [
-              {
-                "id": "mappings",
-                "value": [
-                  {
-                    "type": "regex",
-                    "options": {
-                      "pattern": "^▼.*",
-                      "result": {
-                        "color": "#0ca30c",
-                        "index": 0
-                      }
-                    }
-                  },
-                  {
-                    "type": "regex",
-                    "options": {
-                      "pattern": "^▲.*",
-                      "result": {
-                        "color": "#e66767",
-                        "index": 1
-                      }
-                    }
-                  }
-                ]
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "target"
-            },
-            "properties": [
-              {
-                "id": "mappings",
-                "value": [
-                  {
-                    "type": "regex",
-                    "options": {
-                      "pattern": "^✔.*",
-                      "result": {
-                        "color": "#0ca30c",
-                        "index": 0
-                      }
-                    }
-                  },
-                  {
-                    "type": "regex",
-                    "options": {
-                      "pattern": "^✖.*",
-                      "result": {
-                        "color": "#e66767",
-                        "index": 1
-                      }
-                    }
-                  }
-                ]
-              }
-            ]
-          }
-        ]
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "/^(vs previous 12 months|target)$/",
-          "values": false
-        },
-        "colorMode": "value",
-        "graphMode": "none",
-        "textMode": "value_and_name",
-        "orientation": "auto",
-        "justifyMode": "center",
-        "wideLayout": true,
-        "text": {
-          "titleSize": 11,
-          "valueSize": 15
-        }
-      },
-      "transparent": true,
-      "id": 13
     },
     {
       "type": "timeseries",
@@ -1275,7 +2013,7 @@
           "sort": "desc"
         }
       },
-      "id": 14
+      "id": 8
     },
     {
       "type": "timeseries",
@@ -1335,7 +2073,7 @@
           "sort": "desc"
         }
       },
-      "id": 15
+      "id": 9
     },
     {
       "type": "timeseries",
@@ -1441,7 +2179,7 @@
           "sort": "desc"
         }
       },
-      "id": 16
+      "id": 10
     },
     {
       "type": "barchart",
@@ -1507,7 +2245,7 @@
         "xTickLabelRotation": 0,
         "xTickLabelSpacing": 0
       },
-      "id": 17
+      "id": 11
     },
     {
       "type": "barchart",
@@ -1573,7 +2311,7 @@
         "xTickLabelRotation": 0,
         "xTickLabelSpacing": 0
       },
-      "id": 18
+      "id": 12
     },
     {
       "type": "barchart",
@@ -1639,7 +2377,7 @@
         "xTickLabelRotation": 0,
         "xTickLabelSpacing": 0
       },
-      "id": 19
+      "id": 13
     },
     {
       "type": "barchart",
@@ -1705,7 +2443,7 @@
         "xTickLabelRotation": 0,
         "xTickLabelSpacing": 0
       },
-      "id": 20
+      "id": 14
     },
     {
       "type": "row",
@@ -1797,7 +2535,7 @@
               "show": false
             }
           },
-          "id": 22
+          "id": 16
         },
         {
           "type": "table",
@@ -1844,7 +2582,7 @@
               "show": false
             }
           },
-          "id": 23
+          "id": 17
         },
         {
           "type": "table",
@@ -1891,7 +2629,7 @@
               "show": false
             }
           },
-          "id": 24
+          "id": 18
         }
       ],
       "gridPos": {
@@ -1900,7 +2638,7 @@
         "w": 24,
         "h": 1
       },
-      "id": 21
+      "id": 15
     }
   ]
 }

@@ -8,6 +8,8 @@ Edit SOURCES if your CSV column names differ from the defaults below.
   table     : name of the staging table in Postgres (schema `staging`).
   stream    : True = file goes to the streaming path (data/incoming_stream) instead of batch.
   scale     : multiplier on the generated batch size (1.0 = one average month of history).
+  sim       : True = the file is part of the connected supply chain (02 -> 03 -> 04) and its new month is
+              SIMULATED by include/supply_sim.py instead of plain bootstrap resampling.
 """
 import os
 from pathlib import Path
@@ -25,9 +27,9 @@ POSTGRES_CONN_ID = "pharma_dwh"
 
 SOURCES = {
     "01_master_data":                {"table": "master_data",           "pk": "MedicineID",             "date_col": None, "master": True},
-    "02_manufacturing_data":         {"table": "manufacturing",         "pk": "ManufacturingOrderID",   "date_col": None},
-    "03_manufacturer_delivery_data": {"table": "manufacturer_delivery", "pk": ["ShipmentID", "LineNo"], "date_col": None},
-    "04_warehouse_data":             {"table": "warehouse_inventory",   "pk": "InventorySnapshotID",    "date_col": None},
+    "02_manufacturing_data":         {"table": "manufacturing",         "pk": "ManufacturingOrderID",   "date_col": None, "sim": True},
+    "03_manufacturer_delivery_data": {"table": "manufacturer_delivery", "pk": ["ShipmentID", "LineNo"], "date_col": None, "sim": True},
+    "04_warehouse_data":             {"table": "warehouse_inventory",   "pk": "InventorySnapshotID",    "date_col": None, "sim": True},
     "05_pharmacy_sales_data":        {"table": "pharmacy_sales",        "pk": "SalesTransactionID",     "date_col": None},
     "06_hospital_demand_data":       {"table": "hospital_demand",       "pk": "HospitalDemandRecordID", "date_col": None},
     "07_iot_streaming_data":         {"table": "iot_readings",          "pk": "SensorReadingID",        "date_col": None, "stream": True},
@@ -53,6 +55,12 @@ GENERATOR = {
 STREAM = {
     "micro_batch_size": 2000,   # rows per micro-batch insert
     "max_events_per_sec": 5000, # throttle so the throughput chart is meaningful
+}
+
+# ---- streaming generator (DAG 04, include/sensor_sim.py) ------------------------------
+STREAM_SIM = {
+    "hours_per_tick": 24,       # each tick moves the sensor clock forward this many hours
+                                # (24 = one sensor day every 2 minutes, about one month per hour)
 }
 
 

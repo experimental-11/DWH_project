@@ -2,8 +2,8 @@
 
 Generates one new month of data for each of the 6 BATCH source files (01-06, one task per file),
 drops the delta files into the batch landing zone and logs the statistics.
-The IoT file (07) is streaming data: it is not generated here but by its own streaming
-generator in DAG 03 (added in the streaming phase).
+The IoT file (07) is streaming data: it is not generated here but by the streaming
+generator DAG 04 (04_iot_sensor_simulator), which emits new readings every 2 minutes.
 Trigger it manually (play button) whenever you want a refresh; the pipeline DAG picks the
 files up automatically. Use "Trigger DAG w/ config" to change the scale, e.g. {"scale": 2}.
 """
@@ -70,3 +70,7 @@ with DAG(
         if key != master:
             tasks[master] >> task
         task >> log_stats
+    # supply chain runs in order: new batches (02) -> their deliveries (03) -> warehouse lots (04)
+    supply = [k for k, s in BATCH_SOURCES.items() if s.get("sim")]
+    for a, b in zip(supply, supply[1:]):
+        tasks[a] >> tasks[b]

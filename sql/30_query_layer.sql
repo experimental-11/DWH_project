@@ -273,3 +273,66 @@ BEGIN
     VALUES ('grafana', 'Q3 controlled requests by state', 'live_dashboard', t0,
             extract(epoch FROM clock_timestamp() - t0) * 1000, n, 'success');
 END $$;
+
+-- =====================================================================================
+-- PHASE 2 query layer (Inventory, Expiry & Replenishment)
+--   * B-tree indexes on the new fact foreign keys (created on the partitioned parent, so
+--     every monthly partition - including future ones - gets them)
+--   * mv_inventory_daily: one row per day x warehouse x medicine x expiry band (~100k rows
+--     instead of 112k lot rows; sums AND counts, so ratios such as FEFO % or picking accuracy
+--     are always calculated from totals). It feeds the 3 Phase 2 BI dashboards.
+-- =====================================================================================
+CREATE INDEX IF NOT EXISTS ix_fis_date      ON dwh.fact_inventory_snapshot (snapshot_date_key);
+CREATE INDEX IF NOT EXISTS ix_fis_medicine  ON dwh.fact_inventory_snapshot (medicine_key);
+CREATE INDEX IF NOT EXISTS ix_fis_warehouse ON dwh.fact_inventory_snapshot (warehouse_key, snapshot_date);
+CREATE INDEX IF NOT EXISTS ix_fis_zone      ON dwh.fact_inventory_snapshot (storage_zone_key);
+CREATE INDEX IF NOT EXISTS ix_fis_batch     ON dwh.fact_inventory_snapshot (batch_key);
+CREATE INDEX IF NOT EXISTS ix_fis_band      ON dwh.fact_inventory_snapshot (expiry_band_key);
+CREATE INDEX IF NOT EXISTS ix_fmb_medicine  ON dwh.fact_manufacturing_batch (medicine_key);
+CREATE INDEX IF NOT EXISTS ix_fmb_plant     ON dwh.fact_manufacturing_batch (plant_key);
+CREATE INDEX IF NOT EXISTS ix_fmb_release   ON dwh.fact_manufacturing_batch (release_date);
+CREATE INDEX IF NOT EXISTS ix_fid_warehouse ON dwh.fact_inbound_delivery (destination_warehouse_key);
+CREATE INDEX IF NOT EXISTS ix_fid_carrier   ON dwh.fact_inbound_delivery (carrier_key);
+CREATE INDEX IF NOT EXISTS ix_fid_delivery  ON dwh.fact_inbound_delivery (delivery_date);
+
+CREATE MATERIALIZED VIEW IF NOT EXISTS dwh.mv_inventory_daily AS
+SELECT f.snapshot_date,
+       date_trunc('month', f.snapshot_date)::date             AS month_start,
+       w.warehouse_id, w.warehouse_name, w.region, w.total_capacity_packs,
+       cur.medicine_id, cur.medicine_name,
+       COALESCE(cur.therapeutic_category, 'Unknown')          AS therapeutic_category,
+       COALESCE(cur.is_cold_chain, FALSE)                     AS is_cold_chain,
+       e.band_label, e.sort_order AS band_sort, e.risk_level,
+       count(*)                                               AS lots,
+       sum(f.closing_qty)                                     AS closing_qty,
+       sum(f.available_qty)                                   AS available_qty,
+       sum(f.reserved_qty)                                    AS reserved_qty,
+       sum(f.quarantine_qty)                                  AS quarantine_qty,
+       sum(f.received_qty)                                    AS received_qty,
+       sum(f.shipped_qty)                                     AS shipped_qty,
+       sum(f.picked_qty)                                      AS picked_qty,
+       sum(f.damaged_qty)                                     AS damaged_qty,
+       sum(f.expired_qty)                                     AS expired_qty,
+       round(sum(f.inventory_value_usd), 2)                   AS inventory_value_usd,
+       round(sum(f.at_risk_value_usd), 2)                     AS at_risk_value_usd,
+       round(sum(f.damaged_qty * f.unit_cost_usd), 2)         AS damaged_value_usd,
+       round(sum(f.expired_qty * f.unit_cost_usd), 2)         AS expired_value_usd,
+       sum(f.stockout_ind)                                    AS stockout_lots,
+       sum(f.picked_day_ind)                                  AS picked_lot_days,
+       sum(f.fefo_compliant_ind)                              AS fefo_ok_lot_days,
+       sum(f.picking_accuracy_pct)                            AS accuracy_sum,
+       count(f.picking_accuracy_pct)                          AS accuracy_n,
+       sum(f.dock_to_stock_hours)                             AS dock_hours_sum,
+       count(f.dock_to_stock_hours)                           AS dock_n,
+       count(*) FILTER (WHERE ip.cycle_count_performed_flag)  AS cycle_counts,
+       count(*) FILTER (WHERE ip.cycle_count_performed_flag AND f.cycle_count_variance_qty = 0) AS cycle_counts_exact
+FROM dwh.fact_inventory_snapshot f
+JOIN dwh.dim_warehouse w          ON w.warehouse_key = f.warehouse_key
+JOIN dwh.dim_medicine m           ON m.medicine_key = f.medicine_key
+JOIN dwh.dim_medicine cur         ON cur.medicine_id = m.medicine_id AND cur.is_current
+JOIN dwh.dim_expiry_band e        ON e.expiry_band_key = f.expiry_band_key
+JOIN dwh.dim_inventory_profile ip ON ip.inventory_profile_key = f.inventory_profile_key
+GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13;
+CREATE UNIQUE INDEX IF NOT EXISTS ux_mv_inventory_daily
+    ON dwh.mv_inventory_daily (snapshot_date, warehouse_id, medicine_id, band_label);
+CREATE INDEX IF NOT EXISTS ix_mv_inventory_month ON dwh.mv_inventory_daily (month_start);
