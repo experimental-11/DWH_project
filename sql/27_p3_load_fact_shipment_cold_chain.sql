@@ -3,7 +3,7 @@
 --   Brings together, per shipment: the delivery result (packs, on time, in full, OTIF, delay),
 --   the freight cost (total, per pack, per mile) and the cold-chain record from its logger
 --   (readings, monitoring coverage, excursions, minutes and degree-minutes out of range,
---   min / max temperature, shocks, late uploads). A shipment row is updated every run, so it
+--   min / max temperature, shocks, late uploads). Expected readings use the truck logger's own interval (30 or 60 min). A shipment row is updated every run, so it
 --   "fills in" as the delivery record and the sensor readings arrive (they come from different
 --   pipelines and at different times). Only 897 shipments: a full upsert is cheap.
 --   Delivery numbers come from the Phase 2 fact_inbound_delivery (shared, not re-loaded).
@@ -21,8 +21,12 @@ SELECT s.shipment_key, s.shipment_id, s.carrier_key, s.origin_plant_key, s.desti
        l.shipped, l.received, l.damaged, l.short, s.distance_miles, s.transit_hours, s.delivery_date - s.promised_date,
        l.freight, round(l.freight / NULLIF(l.shipped, 0), 4), round(l.freight / NULLIF(s.distance_miles, 0), 4),
        l.on_time, l.in_full, l.otif,
-       COALESCE(r.readings, 0), (s.transit_hours + 1)::int,
-       round(LEAST(100.0 * COALESCE(r.readings, 0) / NULLIF(s.transit_hours + 1, 0), 100), 2),
+       COALESCE(r.readings, 0),
+       -- expected readings = one at the start + one per reading interval of the trip (the logger's own interval:
+       -- 30 or 60 minutes; 60 if the trip has no readings yet)
+       floor(s.transit_hours * 60 / COALESCE(r.interval_min, 60))::int + 1,
+       round(LEAST(100.0 * COALESCE(r.readings, 0)
+                   / NULLIF(floor(s.transit_hours * 60 / COALESCE(r.interval_min, 60)) + 1, 0), 100), 2),
        COALESCE(r.excursions, 0), COALESCE(r.critical, 0), COALESCE(r.exposure, 0), COALESCE(r.degree_minutes, 0),
        r.min_t, r.avg_t, r.max_t, r.max_shock, COALESCE(r.late, 0),
        CASE WHEN COALESCE(r.readings, 0) > 0 AND COALESCE(r.excursions, 0) = 0 THEN 1 ELSE 0 END, now()
@@ -35,10 +39,12 @@ LEFT JOIN (
 ) l ON l.shipment_id = s.shipment_id
 LEFT JOIN (
     SELECT f.shipment_key, count(*) AS readings, sum(f.temp_excursion_ind) AS excursions, sum(f.critical_ind) AS critical,
-           sum(f.exposure_minutes) AS exposure, round(sum(f.degrees_outside * 60), 1) AS degree_minutes,
+           sum(f.exposure_minutes) AS exposure, round(sum(f.degrees_outside * d.reading_interval_min), 1) AS degree_minutes,
+           max(d.reading_interval_min) AS interval_min,
            min(f.temperature_c) AS min_t, round(avg(f.temperature_c), 2) AS avg_t, max(f.temperature_c) AS max_t,
            max(f.shock_g) AS max_shock, sum(f.late_arrival_ind) AS late
-    FROM dwh.fact_sensor_reading f WHERE f.shipment_key IS NOT NULL GROUP BY f.shipment_key
+    FROM dwh.fact_sensor_reading f JOIN dwh.dim_device d ON d.device_key = f.device_key
+    WHERE f.shipment_key IS NOT NULL GROUP BY f.shipment_key
 ) r ON r.shipment_key = s.shipment_key
 ON CONFLICT (shipment_key) DO UPDATE SET
     carrier_key = EXCLUDED.carrier_key, origin_plant_key = EXCLUDED.origin_plant_key,

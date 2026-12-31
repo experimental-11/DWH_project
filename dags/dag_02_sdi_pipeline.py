@@ -17,10 +17,13 @@ from airflow.operators.python import PythonOperator
 from airflow.sensors.python import PythonSensor
 from airflow.utils.task_group import TaskGroup
 
+from observability import DAG_CALLBACKS, TASK_CALLBACKS
+
 default_args = {
     "owner": "dwh-team",
     "retries": 2,
     "retry_delay": timedelta(seconds=30),
+    **TASK_CALLBACKS,          # Phase 4: retries / failures -> audit.task_event_log
 }
 
 
@@ -61,6 +64,7 @@ with DAG(
     max_active_runs=1,
     default_args=default_args,
     tags=["phase1", "sdi"],
+    **DAG_CALLBACKS,               # Phase 4: run duration + SLA -> audit.pipeline_run_log
 ) as dag:
 
     setup = PythonOperator(task_id="setup_schemas", python_callable=sql_task("01_schemas_and_audit.sql"))

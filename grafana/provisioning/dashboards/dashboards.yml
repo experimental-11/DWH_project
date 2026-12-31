@@ -32,3 +32,11 @@ providers:
     updateIntervalSeconds: 30
     options:
       path: /etc/grafana/provisioning/dashboards/bi_phase3
+  - name: pharma-phase4-bi
+    folder: "Pharma BI - Phase 4 Enterprise"
+    type: file
+    disableDeletion: false
+    allowUiUpdates: true
+    updateIntervalSeconds: 30
+    options:
+      path: /etc/grafana/provisioning/dashboards/bi_phase4

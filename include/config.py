@@ -64,6 +64,18 @@ STREAM_SIM = {
 }
 
 
+# ---- Phase 4: enterprise orchestration (DAG 05) ------------------------------------------------
+# SLA = how long a whole DAG run may take before it counts as late (seconds). Logged for every run in
+# audit.pipeline_run_log and shown on the "6 · Unified DE Observability" dashboard.
+SLA_SECONDS = {
+    "01_generate_source_data": 600,
+    "02_sdi_pipeline": 600,
+    "03_iot_stream_ingestion": 240,
+    "04_iot_sensor_simulator": 120,
+    "05_enterprise_master": 1800,
+}
+
+
 def source_for_file(filename: str):
     """Map a file name such as '05_pharmacy_sales_data__batch_20261120T101500.csv' to its source key."""
     for key in SOURCES:

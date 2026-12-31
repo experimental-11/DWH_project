@@ -407,6 +407,11 @@ def generate_source(key: str, scale: float | None = None, seed: int | None = Non
             batch, info = simulate(key, df, rng, scale)
         else:
             batch, info = _generate_transactions(key, spec, df, rng, scale)
+        if spec.get("stream") and batch.empty:          # sensor clock already at the end of the batch data:
+            return {"source": key, "rows_before": rows_before, "rows_generated": 0,   # nothing to send, no file
+                    "bad_rows_injected": 0, "rows_after": rows_before, "growth_pct": 0.0,
+                    "target_period": info.get("target_period"), "method": info.get("method"),
+                    "output_file": None, "generated_at": datetime.now().isoformat(timespec="seconds")}
         pk0 = spec["pk"] if isinstance(spec["pk"], str) else spec["pk"][0]
         batch, n_bad = _inject_bad_rows(batch, pk0, info.get("date_col"), rng, GENERATOR["bad_row_ratio"])
         size = src_path.stat().st_size

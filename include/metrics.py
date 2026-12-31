@@ -33,7 +33,10 @@ DWH_DOMAIN = {
     "mv_cold_chain_daily": "07_iot_sensor_data",
     "fact_shipment_cold_chain": "03_manufacturer_delivery_data",
     "dim_shipment": "03_manufacturer_delivery_data",
-    "mv_batch_traceability": "02/03/04 batch traceability",
+    # Phase 4: enterprise fact constellation (drill-across summary tables)
+    "mv_enterprise_360_monthly": "enterprise constellation",
+    "mv_enterprise_demand_monthly": "enterprise constellation",
+    "mv_replenishment_actions": "enterprise constellation",
 }
 
 
@@ -160,6 +163,37 @@ WIDGET_QUERIES = {
         "materialized_view": """
             SELECT month_start, storage_zone_id, sum(excursion_readings) FROM dwh.mv_cold_chain_daily
             WHERE asset_type = 'WarehouseZone' GROUP BY 1, 2 ORDER BY 1, 2""",
+    },
+    # Phase 4: multi-fact (drill-across) widgets - raw joins over several facts vs the constellation summary tables
+    "BI 9: monthly packs in vs out per warehouse (2 facts)": {
+        "raw_star_join": """
+            WITH s AS (SELECT date_trunc('month', f.snapshot_date) m, w.warehouse_name, sum(f.shipped_qty) shipped
+                       FROM dwh.fact_inventory_snapshot f JOIN dwh.dim_warehouse w ON w.warehouse_key = f.warehouse_key
+                       GROUP BY 1, 2),
+                 d AS (SELECT date_trunc('month', f.delivery_date) m, w.warehouse_name, sum(f.received_qty) received
+                       FROM dwh.fact_inbound_delivery f
+                       JOIN dwh.dim_warehouse w ON w.warehouse_key = f.destination_warehouse_key GROUP BY 1, 2)
+            SELECT * FROM s FULL JOIN d USING (m, warehouse_name) ORDER BY 1, 2""",
+        "materialized_view": """
+            SELECT month_start, warehouse_name, sum(shipped_qty), sum(delivered_packs)
+            FROM dwh.mv_enterprise_360_monthly GROUP BY 1, 2 ORDER BY 1, 2""",
+    },
+    "BI 9: demand vs supply per medicine (4 facts)": {
+        "raw_star_join": """
+            WITH s AS (SELECT m.medicine_id, sum(f.quantity) sold FROM dwh.fact_sales f
+                       JOIN dwh.dim_medicine m ON m.medicine_key = f.medicine_key GROUP BY 1),
+                 h AS (SELECT m.medicine_id, sum(f.actual_qty) used, sum(f.unfulfilled_qty) unf FROM dwh.fact_hospital_demand f
+                       JOIN dwh.dim_medicine m ON m.medicine_key = f.medicine_key GROUP BY 1),
+                 p AS (SELECT m.medicine_id, sum(f.released_qty) released FROM dwh.fact_manufacturing_batch f
+                       JOIN dwh.dim_medicine m ON m.medicine_key = f.medicine_key GROUP BY 1),
+                 w AS (SELECT m.medicine_id, sum(f.shipped_qty) shipped FROM dwh.fact_inventory_snapshot f
+                       JOIN dwh.dim_medicine m ON m.medicine_key = f.medicine_key GROUP BY 1)
+            SELECT * FROM s FULL JOIN h USING (medicine_id) FULL JOIN p USING (medicine_id)
+                     FULL JOIN w USING (medicine_id) ORDER BY 1""",
+        "materialized_view": """
+            SELECT medicine_id, sum(pharmacy_packs_sold), sum(hospital_consumed), sum(hospital_unfulfilled),
+                   sum(packs_released), sum(warehouse_packs_shipped)
+            FROM dwh.mv_enterprise_demand_monthly GROUP BY 1 ORDER BY 1""",
     },
     "Daily revenue trend by channel": {
         "raw_star_join": """

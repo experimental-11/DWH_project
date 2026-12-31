@@ -9,7 +9,7 @@ Runs every 2 minutes (micro-batch):
                                  -> sensor-reading fact (dynamic range validation against the medicines'
                                  allowed temperatures) -> hourly thermal-exposure fact -> shipment cold-chain
                                  fact (with OTIF and freight cost from Phase 2 deliveries)
-  query_layer_phase3           : indexes and summary tables (daily cold chain, batch traceability) -> refresh
+  query_layer_phase3           : indexes and the daily cold-chain summary table -> refresh
 
 The transform also runs when no new sensor file arrived (trigger rule "none failed"), so new deliveries loaded
 by DAG 02 appear in the shipment and traceability tables within 2 minutes.
@@ -22,6 +22,8 @@ from airflow.operators.python import PythonOperator
 from airflow.sensors.python import PythonSensor
 from airflow.utils.task_group import TaskGroup
 from airflow.utils.trigger_rule import TriggerRule
+
+from observability import DAG_CALLBACKS, TASK_CALLBACKS
 
 
 def sql_task(filename):
@@ -50,8 +52,9 @@ with DAG(
     schedule="*/2 * * * *",
     catchup=False,
     max_active_runs=1,
-    default_args={"owner": "dwh-team", "retries": 1, "retry_delay": timedelta(seconds=20)},
+    default_args={"owner": "dwh-team", "retries": 1, "retry_delay": timedelta(seconds=20), **TASK_CALLBACKS},
     tags=["phase3", "streaming", "cold-chain"],
+    **DAG_CALLBACKS,
 ) as dag:
     setup = PythonOperator(task_id="setup_schemas", python_callable=sql_task("01_schemas_and_audit.sql"))
     ddl3 = PythonOperator(task_id="create_phase3_schema", python_callable=sql_task("06_p3_ddl.sql"))

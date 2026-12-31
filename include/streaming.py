@@ -74,7 +74,8 @@ def stream_pending(**context):
                             cur,
                             "INSERT INTO audit.rejected_rows (source_table, record_id, reject_reason, raw_row) VALUES %s",
                             [(f"staging.{table}", r.get(pk) or None, "null key or bad timestamp",
-                              json.dumps(r)) for r in bad.to_dict("records")])
+                              json.dumps({**r, "_source_file": path.name}))      # file name: fix it at the source
+                             for r in bad.to_dict("records")])
                 conn.commit()
                 committed = datetime.now(timezone.utc)
                 elapsed = time.perf_counter() - tick

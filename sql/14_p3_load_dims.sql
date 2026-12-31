@@ -82,7 +82,8 @@ INSERT INTO dwh.dim_device (device_id, device_type, asset_type, source_stream, w
        first_reading_at, last_reading_at, updated_at)
 SELECT d.device_id, d.device_type, d.asset_type, d.source_stream, w.warehouse_key, z.storage_zone_key, s.shipment_key,
        d.configured_min_c, d.configured_max_c, d.configured_max_humidity_pct,
-       CASE WHEN d.asset_type = 'WarehouseZone' THEN 180 ELSE 60 END, d.first_ts, d.last_ts, now()
+       CASE WHEN d.asset_type = 'WarehouseZone' THEN 180 ELSE 60 END,   -- first guess, measured below
+       d.first_ts, d.last_ts, now()
 FROM (
     SELECT DISTINCT ON (device_id) device_id, device_type, asset_type, source_stream, warehouse_id, storage_zone_id,
            shipment_id, configured_min_c, configured_max_c, configured_max_humidity_pct,
@@ -102,6 +103,47 @@ ON CONFLICT (device_id) DO UPDATE SET
     first_reading_at = LEAST(dwh.dim_device.first_reading_at, EXCLUDED.first_reading_at),
     last_reading_at = GREATEST(dwh.dim_device.last_reading_at, EXCLUDED.last_reading_at),
     updated_at = now();
+
+-- ---------- reading interval: measured from each logger's own readings ---------------------------
+-- Room loggers read every 3 hours; truck loggers every 30 OR 60 minutes (it differs per logger), so the interval
+-- is the most common gap between a logger's readings, not a fixed number per logger type. It drives the minutes
+-- out of range, the degree-minutes and the expected number of readings per truck trip.
+CREATE TEMP TABLE _iv ON COMMIT DROP AS
+SELECT device_id, mode() WITHIN GROUP (ORDER BY gap) AS interval_min
+FROM (SELECT device_id,
+             round(extract(epoch FROM event_ts - lag(event_ts) OVER (PARTITION BY device_id ORDER BY event_ts)) / 60)::int AS gap
+      FROM _new_iot) g
+WHERE gap > 0
+GROUP BY device_id;
+-- loggers loaded before the interval was measured: measure them once from the readings already in the fact table
+INSERT INTO _iv
+SELECT d.device_id, mode() WITHIN GROUP (ORDER BY g.gap)
+FROM dwh.dim_device d
+JOIN LATERAL (SELECT round(extract(epoch FROM f.event_ts - lag(f.event_ts) OVER (ORDER BY f.event_ts)) / 60)::int AS gap
+              FROM dwh.fact_sensor_reading f WHERE f.device_key = d.device_key) g ON g.gap > 0
+WHERE NOT d.interval_measured AND d.device_id NOT IN (SELECT device_id FROM _iv)
+GROUP BY d.device_id;
+
+CREATE TEMP TABLE _iv_changed ON COMMIT DROP AS
+WITH u AS (
+    UPDATE dwh.dim_device d SET reading_interval_min = i.interval_min, interval_measured = TRUE, updated_at = now()
+    FROM _iv i
+    WHERE i.device_id = d.device_id AND (d.reading_interval_min IS DISTINCT FROM i.interval_min OR NOT d.interval_measured)
+    RETURNING d.device_key)
+SELECT device_key FROM u;
+-- readings already loaded for a logger whose interval changed: correct their minutes out of range (and the hours)
+UPDATE dwh.fact_sensor_reading f SET exposure_minutes = d.reading_interval_min
+FROM dwh.dim_device d
+WHERE d.device_key = f.device_key AND f.device_key IN (SELECT device_key FROM _iv_changed)
+  AND f.temp_excursion_ind = 1 AND f.exposure_minutes IS DISTINCT FROM d.reading_interval_min;
+UPDATE dwh.fact_thermal_exposure_hourly h SET exposure_minutes = x.e, degree_minutes = x.dm, refreshed_at = now()
+FROM (SELECT date_trunc('hour', f.event_ts) AS hs, f.device_key, sum(f.exposure_minutes) AS e,
+             round(sum(f.degrees_outside * d.reading_interval_min), 1) AS dm
+      FROM dwh.fact_sensor_reading f JOIN dwh.dim_device d ON d.device_key = f.device_key
+      WHERE f.device_key IN (SELECT device_key FROM _iv_changed)
+      GROUP BY 1, 2) x
+WHERE h.hour_start = x.hs AND h.device_key = x.device_key
+  AND (h.exposure_minutes, h.degree_minutes) IS DISTINCT FROM (x.e, x.dm);
 
 -- ---------- dim_alert_profile (junk) ----------------------------------------------------------
 INSERT INTO dwh.dim_alert_profile (alert_severity, reading_quality, late_arrival_flag, door_open_flag)

@@ -14,6 +14,8 @@ from datetime import datetime
 from airflow import DAG
 from airflow.operators.python import PythonOperator
 
+from observability import DAG_CALLBACKS, TASK_CALLBACKS
+
 KEY = "07_iot_streaming_data"
 
 
@@ -46,8 +48,9 @@ with DAG(
     max_active_runs=1,
     is_paused_upon_creation=True,
     params={"scale": 1.0},
-    default_args={"owner": "dwh-team", "retries": 1},
+    default_args={"owner": "dwh-team", "retries": 1, **TASK_CALLBACKS},
     tags=["streaming", "generator"],
+    **DAG_CALLBACKS,
 ) as dag:
     emit = PythonOperator(task_id="emit_sensor_readings", python_callable=_emit)
     log = PythonOperator(task_id="log_generation_stats", python_callable=_log)

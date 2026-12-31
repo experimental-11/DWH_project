@@ -52,11 +52,14 @@ CREATE TABLE IF NOT EXISTS dwh.dim_device (
     configured_min_c     NUMERIC(5,1),               -- thresholds set on the logger
     configured_max_c     NUMERIC(5,1),
     configured_max_humidity_pct NUMERIC(5,1),
-    reading_interval_min INT,                        -- 180 (warehouse loggers) / 60 (shipment loggers)
+    reading_interval_min INT,                        -- minutes between readings, measured from the logger's own readings
+                                                     -- (warehouse loggers 180; truck loggers 30 or 60)
     first_reading_at     TIMESTAMPTZ,
     last_reading_at      TIMESTAMPTZ,
     updated_at           TIMESTAMPTZ DEFAULT now()
 );
+
+ALTER TABLE dwh.dim_device ADD COLUMN IF NOT EXISTS interval_measured BOOLEAN NOT NULL DEFAULT FALSE;
 
 CREATE TABLE IF NOT EXISTS dwh.dim_alert_profile (                       -- junk dimension
     alert_profile_key SERIAL PRIMARY KEY,
@@ -183,7 +186,7 @@ CREATE TABLE IF NOT EXISTS dwh.fact_shipment_cold_chain (
     in_full_ind               SMALLINT,
     otif_ind                  SMALLINT,
     readings                  INT,
-    expected_readings         INT,                   -- one per hour of transit (+1)
+    expected_readings         INT,                   -- transit minutes / logger interval (+1)
     monitoring_coverage_pct   NUMERIC(6,2),
     excursion_readings        INT,
     critical_readings         INT,

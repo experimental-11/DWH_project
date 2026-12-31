@@ -98,11 +98,11 @@
         "x": 0,
         "y": 0,
         "w": 24,
-        "h": 4
+        "h": 2
       },
       "options": {
         "mode": "markdown",
-        "content": "Last loaded: ${last_loaded}\n\n### **BI 6 · Cold Chain Excursions**\n\n##### Are medicines kept inside their allowed temperature range in warehouse rooms and on trucks, and where does it go wrong?"
+        "content": "Last loaded: ${last_loaded}"
       },
       "transparent": true,
       "id": 1
@@ -114,7 +114,7 @@
       "panels": [],
       "gridPos": {
         "x": 0,
-        "y": 4,
+        "y": 2,
         "w": 24,
         "h": 1
       },
@@ -123,15 +123,15 @@
     {
       "type": "canvas",
       "title": "",
-      "description": "% of all sensor readings inside the allowed range of the medicines they protect. Target: at least 99.5%",
+      "description": "% of all sensor readings inside the allowed range of the medicines they protect, for both cold chain (2-8 C) and ambient (15-25 C) medicines, in rooms and on trucks. Target: at least 99.5%",
       "datasource": {
         "type": "grafana-postgresql-datasource",
         "uid": "pharma_dwh"
       },
       "gridPos": {
         "x": 0,
-        "y": 5,
-        "w": 4,
+        "y": 3,
+        "w": 5,
         "h": 7
       },
       "targets": [
@@ -240,7 +240,7 @@
                 "vertical": "scale"
               },
               "placement": {
-                "top": 3,
+                "top": 11,
                 "bottom": 75,
                 "left": 2,
                 "right": 2,
@@ -393,6 +393,46 @@
               },
               "links": [],
               "oneClickMode": "off"
+            },
+            {
+              "type": "text",
+              "name": "note",
+              "constraint": {
+                "horizontal": "scale",
+                "vertical": "scale"
+              },
+              "placement": {
+                "top": 1,
+                "bottom": 89,
+                "left": 30,
+                "right": 2,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "align": "right",
+                "valign": "middle",
+                "size": 10,
+                "color": {
+                  "fixed": "#6e7681"
+                },
+                "text": {
+                  "mode": "fixed",
+                  "fixed": "cold chain + ambient",
+                  "field": ""
+                }
+              },
+              "links": [],
+              "oneClickMode": "off"
             }
           ],
           "background": {
@@ -429,9 +469,9 @@
         "uid": "pharma_dwh"
       },
       "gridPos": {
-        "x": 4,
-        "y": 5,
-        "w": 4,
+        "x": 5,
+        "y": 3,
+        "w": 5,
         "h": 7
       },
       "targets": [
@@ -729,9 +769,9 @@
         "uid": "pharma_dwh"
       },
       "gridPos": {
-        "x": 8,
-        "y": 5,
-        "w": 4,
+        "x": 10,
+        "y": 3,
+        "w": 5,
         "h": 7
       },
       "targets": [
@@ -1029,9 +1069,9 @@
         "uid": "pharma_dwh"
       },
       "gridPos": {
-        "x": 12,
-        "y": 5,
-        "w": 4,
+        "x": 15,
+        "y": 3,
+        "w": 5,
         "h": 7
       },
       "targets": [
@@ -1323,306 +1363,6 @@
     {
       "type": "canvas",
       "title": "",
-      "description": "Hours medicines spent outside their allowed range (each out-of-range reading counts for its reading interval: 3 h in rooms, 1 h on trucks). Lower is better",
-      "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "pharma_dwh"
-      },
-      "gridPos": {
-        "x": 16,
-        "y": 5,
-        "w": 4,
-        "h": 7
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "grafana-postgresql-datasource",
-            "uid": "pharma_dwh"
-          },
-          "editorMode": "code",
-          "rawQuery": true,
-          "format": "table",
-          "rawSql": "WITH r AS MATERIALIZED (\nWITH b AS (SELECT max(month_start) AS last FROM dwh.mv_cold_chain_daily),\nc AS (SELECT round(sum(exposure_minutes) / 60.0) AS v FROM dwh.mv_cold_chain_daily, b WHERE warehouse_name IN ($warehouse) AND ('$profile' = 'All' OR temperature_profile = '$profile') AND month_start > b.last - interval '12 months'),\np AS (SELECT round(sum(exposure_minutes) / 60.0) AS v FROM dwh.mv_cold_chain_daily, b WHERE warehouse_name IN ($warehouse) AND ('$profile' = 'All' OR temperature_profile = '$profile') AND month_start > b.last - interval '24 months' AND month_start <= b.last - interval '12 months')\nSELECT to_char(c.v, 'FM999,990\" h\"') AS \"last 12 months\",\n       CASE WHEN p.v IS NULL OR p.v = 0 THEN 'No earlier data to compare'\n            WHEN c.v = p.v THEN '= No change vs previous 12 months'\n            WHEN c.v > p.v THEN '▲ ' || to_char(abs(c.v - p.v), 'FM999,990\" h\"') || ' vs previous 12 months'\n            ELSE '▼ ' || to_char(abs(c.v - p.v), 'FM999,990\" h\"') || ' vs previous 12 months' END AS \"vs previous 12 months\",\n       'No target (tracked for direction)' AS \"target\"\nFROM c, p\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Time out of range', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "fixed",
-            "fixedColor": "#6e7681"
-          }
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "vs previous 12 months"
-            },
-            "properties": [
-              {
-                "id": "mappings",
-                "value": [
-                  {
-                    "type": "regex",
-                    "options": {
-                      "pattern": "^▼.*",
-                      "result": {
-                        "color": "#0ca30c",
-                        "index": 0
-                      }
-                    }
-                  },
-                  {
-                    "type": "regex",
-                    "options": {
-                      "pattern": "^▲.*",
-                      "result": {
-                        "color": "#e66767",
-                        "index": 1
-                      }
-                    }
-                  }
-                ]
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "target"
-            },
-            "properties": [
-              {
-                "id": "mappings",
-                "value": [
-                  {
-                    "type": "regex",
-                    "options": {
-                      "pattern": "^✔.*",
-                      "result": {
-                        "color": "#0ca30c",
-                        "index": 0
-                      }
-                    }
-                  },
-                  {
-                    "type": "regex",
-                    "options": {
-                      "pattern": "^✖.*",
-                      "result": {
-                        "color": "#e66767",
-                        "index": 1
-                      }
-                    }
-                  }
-                ]
-              }
-            ]
-          }
-        ]
-      },
-      "options": {
-        "inlineEditing": false,
-        "showAdvancedTypes": true,
-        "panZoom": false,
-        "infinitePan": false,
-        "root": {
-          "type": "frame",
-          "name": "Element root",
-          "elements": [
-            {
-              "type": "text",
-              "name": "label",
-              "constraint": {
-                "horizontal": "scale",
-                "vertical": "scale"
-              },
-              "placement": {
-                "top": 3,
-                "bottom": 75,
-                "left": 2,
-                "right": 2,
-                "rotation": 0
-              },
-              "background": {
-                "color": {
-                  "fixed": "transparent"
-                }
-              },
-              "border": {
-                "color": {
-                  "fixed": "transparent"
-                }
-              },
-              "config": {
-                "align": "center",
-                "valign": "middle",
-                "size": 15,
-                "color": {
-                  "fixed": "#3d4450"
-                },
-                "text": {
-                  "mode": "fixed",
-                  "fixed": "Time out of range",
-                  "field": ""
-                }
-              },
-              "links": [],
-              "oneClickMode": "off"
-            },
-            {
-              "type": "metric-value",
-              "name": "value",
-              "constraint": {
-                "horizontal": "scale",
-                "vertical": "scale"
-              },
-              "placement": {
-                "top": 25,
-                "bottom": 38,
-                "left": 2,
-                "right": 2,
-                "rotation": 0
-              },
-              "background": {
-                "color": {
-                  "fixed": "transparent"
-                }
-              },
-              "border": {
-                "color": {
-                  "fixed": "transparent"
-                }
-              },
-              "config": {
-                "align": "center",
-                "valign": "middle",
-                "size": 32,
-                "color": {
-                  "fixed": "#1f4e78"
-                },
-                "text": {
-                  "mode": "field",
-                  "field": "last 12 months",
-                  "fixed": ""
-                }
-              },
-              "links": [],
-              "oneClickMode": "off"
-            },
-            {
-              "type": "metric-value",
-              "name": "change",
-              "constraint": {
-                "horizontal": "scale",
-                "vertical": "scale"
-              },
-              "placement": {
-                "top": 63,
-                "bottom": 19,
-                "left": 2,
-                "right": 2,
-                "rotation": 0
-              },
-              "background": {
-                "color": {
-                  "fixed": "transparent"
-                }
-              },
-              "border": {
-                "color": {
-                  "fixed": "transparent"
-                }
-              },
-              "config": {
-                "align": "center",
-                "valign": "middle",
-                "size": 12,
-                "color": {
-                  "field": "vs previous 12 months",
-                  "fixed": "#6e7681"
-                },
-                "text": {
-                  "mode": "field",
-                  "field": "vs previous 12 months",
-                  "fixed": ""
-                }
-              },
-              "links": [],
-              "oneClickMode": "off"
-            },
-            {
-              "type": "metric-value",
-              "name": "target",
-              "constraint": {
-                "horizontal": "scale",
-                "vertical": "scale"
-              },
-              "placement": {
-                "top": 81,
-                "bottom": 2,
-                "left": 2,
-                "right": 2,
-                "rotation": 0
-              },
-              "background": {
-                "color": {
-                  "fixed": "transparent"
-                }
-              },
-              "border": {
-                "color": {
-                  "fixed": "transparent"
-                }
-              },
-              "config": {
-                "align": "center",
-                "valign": "middle",
-                "size": 12,
-                "color": {
-                  "field": "target",
-                  "fixed": "#6e7681"
-                },
-                "text": {
-                  "mode": "field",
-                  "field": "target",
-                  "fixed": ""
-                }
-              },
-              "links": [],
-              "oneClickMode": "off"
-            }
-          ],
-          "background": {
-            "color": {
-              "fixed": "transparent"
-            }
-          },
-          "border": {
-            "color": {
-              "fixed": "transparent"
-            }
-          },
-          "constraint": {
-            "horizontal": "left",
-            "vertical": "top"
-          },
-          "placement": {
-            "top": 0,
-            "left": 0,
-            "width": 100,
-            "height": 100,
-            "rotation": 0
-          }
-        }
-      },
-      "id": 7
-    },
-    {
-      "type": "canvas",
-      "title": "",
       "description": "Readings 3 C or more outside the range, or a shock of 3.5 g or more. Target: 0",
       "datasource": {
         "type": "grafana-postgresql-datasource",
@@ -1630,7 +1370,7 @@
       },
       "gridPos": {
         "x": 20,
-        "y": 5,
+        "y": 3,
         "w": 4,
         "h": 7
       },
@@ -1918,33 +1658,33 @@
           }
         }
       },
-      "id": 8
+      "id": 7
     },
     {
       "type": "row",
-      "title": "2 · Trends",
+      "title": "2 · Trend",
       "collapsed": false,
       "panels": [],
       "gridPos": {
         "x": 0,
-        "y": 12,
+        "y": 10,
         "w": 24,
         "h": 1
       },
-      "id": 9
+      "id": 8
     },
     {
       "type": "timeseries",
-      "title": "Monthly excursion readings: cold rooms, ambient rooms, trucks",
-      "description": "Readings outside the allowed range each month, by where they happened",
+      "title": "Monthly excursion readings (number of readings): cold rooms, ambient rooms, trucks",
+      "description": "Number of readings outside the allowed range each month, by where they happened (a count of readings, not a temperature)",
       "datasource": {
         "type": "grafana-postgresql-datasource",
         "uid": "pharma_dwh"
       },
       "gridPos": {
         "x": 0,
-        "y": 13,
-        "w": 12,
+        "y": 11,
+        "w": 24,
         "h": 8
       },
       "targets": [
@@ -1957,7 +1697,7 @@
           "editorMode": "code",
           "rawQuery": true,
           "format": "time_series",
-          "rawSql": "WITH r AS MATERIALIZED (\nSELECT month_start::timestamp AS time,\n       CASE WHEN asset_type = 'Shipment' THEN 'trucks' WHEN zone_type = 'COLD' THEN 'cold rooms (2-8 C)'\n            ELSE 'ambient rooms (15-25 C)' END AS metric,\n       sum(excursion_readings) AS value\nFROM dwh.mv_cold_chain_daily WHERE warehouse_name IN ($warehouse) AND ('$profile' = 'All' OR temperature_profile = '$profile') AND $__timeFilter(day) GROUP BY 1, 2 ORDER BY 1\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Monthly excursion readings: cold rooms, ambient rooms, trucks', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
+          "rawSql": "WITH r AS MATERIALIZED (\nSELECT month_start::timestamp AS time,\n       CASE WHEN asset_type = 'Shipment' THEN 'trucks' WHEN zone_type = 'COLD' THEN 'cold rooms (2-8 C)'\n            ELSE 'ambient rooms (15-25 C)' END AS metric,\n       sum(excursion_readings) AS value\nFROM dwh.mv_cold_chain_daily WHERE warehouse_name IN ($warehouse) AND ('$profile' = 'All' OR temperature_profile = '$profile') AND $__timeFilter(day) GROUP BY 1, 2 ORDER BY 1\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Monthly excursion readings (number of readings): cold rooms, ambient rooms, trucks', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
         }
       ],
       "fieldConfig": {
@@ -1975,7 +1715,8 @@
             "showPoints": "auto",
             "spanNulls": true,
             "axisSoftMin": 0,
-            "lineInterpolation": "linear"
+            "lineInterpolation": "linear",
+            "axisLabel": "readings outside the range"
           }
         },
         "overrides": [
@@ -2037,84 +1778,7 @@
           "sort": "desc"
         }
       },
-      "id": 10
-    },
-    {
-      "type": "timeseries",
-      "title": "Monthly temperature compliance (%) · target ≥ 99.5% (dashed line)",
-      "description": "% of readings inside the allowed range each month",
-      "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "pharma_dwh"
-      },
-      "gridPos": {
-        "x": 12,
-        "y": 13,
-        "w": 12,
-        "h": 8
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "grafana-postgresql-datasource",
-            "uid": "pharma_dwh"
-          },
-          "editorMode": "code",
-          "rawQuery": true,
-          "format": "time_series",
-          "rawSql": "WITH r AS MATERIALIZED (\nSELECT month_start::timestamp AS time, 'compliance' AS metric, round(100 - 100.0 * sum(excursion_readings) / NULLIF(sum(readings), 0), 2) AS value\nFROM dwh.mv_cold_chain_daily WHERE warehouse_name IN ($warehouse) AND ('$profile' = 'All' OR temperature_profile = '$profile') AND $__timeFilter(day) GROUP BY 1 ORDER BY 1\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Monthly temperature compliance (%) · target ≥ 99.5% (dashed line)', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percent",
-          "color": {
-            "mode": "fixed",
-            "fixedColor": "#0089a8"
-          },
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 2,
-            "fillOpacity": 8,
-            "pointSize": 8,
-            "showPoints": "auto",
-            "spanNulls": true,
-            "axisSoftMin": 0,
-            "lineInterpolation": "linear",
-            "thresholdsStyle": {
-              "mode": "dashed"
-            },
-            "axisSoftMax": 100
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "#3d4450",
-                "value": null
-              },
-              {
-                "color": "#3d4450",
-                "value": 99.5
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "showLegend": false,
-          "displayMode": "list",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "id": 11
+      "id": 9
     },
     {
       "type": "row",
@@ -2123,11 +1787,11 @@
       "panels": [],
       "gridPos": {
         "x": 0,
-        "y": 21,
+        "y": 19,
         "w": 24,
         "h": 1
       },
-      "id": 12
+      "id": 10
     },
     {
       "type": "status-history",
@@ -2139,7 +1803,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 22,
+        "y": 20,
         "w": 24,
         "h": 13
       },
@@ -2204,7 +1868,7 @@
           "sort": "none"
         }
       },
-      "id": 13
+      "id": 11
     },
     {
       "type": "status-history",
@@ -2216,7 +1880,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 35,
+        "y": 33,
         "w": 24,
         "h": 7
       },
@@ -2281,183 +1945,20 @@
           "sort": "none"
         }
       },
-      "id": 14
+      "id": 12
     },
     {
       "type": "row",
-      "title": "4 · Where and how bad",
+      "title": "4 · Humidity",
       "collapsed": false,
       "panels": [],
       "gridPos": {
         "x": 0,
-        "y": 42,
+        "y": 40,
         "w": 24,
         "h": 1
       },
-      "id": 15
-    },
-    {
-      "type": "barchart",
-      "title": "Rooms with the most excursions: too warm vs too cold",
-      "description": "Top 10 storage rooms by readings outside the range, split into too warm and too cold",
-      "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "pharma_dwh"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 43,
-        "w": 8,
-        "h": 10
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "grafana-postgresql-datasource",
-            "uid": "pharma_dwh"
-          },
-          "editorMode": "code",
-          "rawQuery": true,
-          "format": "table",
-          "rawSql": "WITH r AS MATERIALIZED (\nSELECT storage_zone_id AS room, sum(high_readings) AS \"too warm\", sum(low_readings) AS \"too cold\"\nFROM dwh.mv_cold_chain_daily WHERE warehouse_name IN ($warehouse) AND ('$profile' = 'All' OR temperature_profile = '$profile') AND $__timeFilter(day) AND asset_type = 'WarehouseZone' GROUP BY 1\nORDER BY sum(excursion_readings) DESC LIMIT 10\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'Rooms with the most excursions: too warm vs too cold', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "color": {
-            "mode": "fixed",
-            "fixedColor": "#257de0"
-          },
-          "custom": {
-            "fillOpacity": 85,
-            "lineWidth": 0,
-            "gradientMode": "none",
-            "axisGridShow": true,
-            "axisSoftMin": 0
-          }
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "too warm"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "#a0522d"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "too cold"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "#6a4ce2"
-                }
-              }
-            ]
-          }
-        ]
-      },
-      "options": {
-        "orientation": "horizontal",
-        "xField": "room",
-        "showValue": "auto",
-        "stacking": "normal",
-        "groupWidth": 0.7,
-        "barWidth": 0.85,
-        "barRadius": 0.1,
-        "legend": {
-          "showLegend": true,
-          "displayMode": "list",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        },
-        "xTickLabelRotation": 0,
-        "xTickLabelSpacing": 0
-      },
-      "id": 16
-    },
-    {
-      "type": "barchart",
-      "title": "How far outside the range (size of excursions)",
-      "description": "Every out-of-range reading grouped by how many degrees it was outside the allowed range; 3 C or more is critical",
-      "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "pharma_dwh"
-      },
-      "gridPos": {
-        "x": 8,
-        "y": 43,
-        "w": 8,
-        "h": 10
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "grafana-postgresql-datasource",
-            "uid": "pharma_dwh"
-          },
-          "editorMode": "code",
-          "rawQuery": true,
-          "format": "table",
-          "rawSql": "WITH r AS MATERIALIZED (\nSELECT CASE WHEN f.degrees_outside < 1 THEN '1 under 1 C' WHEN f.degrees_outside < 2 THEN '2 1-2 C'\n            WHEN f.degrees_outside < 3 THEN '3 2-3 C' ELSE '4 3 C or more (critical)' END AS \"degrees outside\",\n       count(*) AS readings\nFROM dwh.fact_sensor_reading f\nLEFT JOIN dwh.dim_warehouse w ON w.warehouse_key = f.warehouse_key\nWHERE f.temp_excursion_ind = 1 AND $__timeFilter(f.event_ts) AND w.warehouse_name IN ($warehouse)\n  AND ('$profile' = 'All' OR (f.allowed_max_c <= 8) = ('$profile' = 'Cold chain (2-8 C)'))\nGROUP BY 1 ORDER BY 1\n),\n_log AS (\n  INSERT INTO audit.query_log (run_id, widget_name, variant, started_at, duration_ms, rows_returned, status)\n  SELECT 'grafana', 'How far outside the range (size of excursions)', 'bi_dashboard', statement_timestamp(),\n         extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000, c.n, 'success'\n  FROM (SELECT count(*) AS n FROM r) c\n)\nSELECT * FROM r"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "color": {
-            "mode": "fixed",
-            "fixedColor": "#24367d"
-          },
-          "custom": {
-            "fillOpacity": 85,
-            "lineWidth": 0,
-            "gradientMode": "none",
-            "axisGridShow": true,
-            "axisSoftMin": 0
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "orientation": "vertical",
-        "xField": "degrees outside",
-        "showValue": "auto",
-        "stacking": "none",
-        "groupWidth": 0.7,
-        "barWidth": 0.85,
-        "barRadius": 0.1,
-        "legend": {
-          "showLegend": false,
-          "displayMode": "list",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        },
-        "xTickLabelRotation": 0,
-        "xTickLabelSpacing": 0
-      },
-      "id": 17
+      "id": 13
     },
     {
       "type": "barchart",
@@ -2468,10 +1969,10 @@
         "uid": "pharma_dwh"
       },
       "gridPos": {
-        "x": 16,
-        "y": 43,
-        "w": 8,
-        "h": 10
+        "x": 0,
+        "y": 41,
+        "w": 24,
+        "h": 8
       },
       "targets": [
         {
@@ -2523,7 +2024,7 @@
         "xTickLabelRotation": 0,
         "xTickLabelSpacing": 0
       },
-      "id": 18
+      "id": 14
     },
     {
       "type": "row",
@@ -2540,7 +2041,7 @@
           },
           "gridPos": {
             "x": 0,
-            "y": 54,
+            "y": 50,
             "w": 24,
             "h": 11
           },
@@ -2608,16 +2109,16 @@
               "show": false
             }
           },
-          "id": 20
+          "id": 16
         }
       ],
       "gridPos": {
         "x": 0,
-        "y": 53,
+        "y": 49,
         "w": 24,
         "h": 1
       },
-      "id": 19
+      "id": 15
     }
   ]
 }

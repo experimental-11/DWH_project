@@ -19,8 +19,8 @@ BI dashboards (Milestone 2, folder "Pharma BI - Phase 1 SDI"), all read from mat
   BI 1. Sales performance   - revenue, margin, selling price, channels, states, top medicines, disease areas
   BI 2. Demand & supply risk - hospital forecast vs actual, unfulfilled demand, fast vs slow movers
 Phase 2 BI (folder "Pharma BI - Phase 2 Inventory"): BI 3 stock health, BI 4 expiry risk, BI 5 FEFO & operations.
-Phase 3 BI (folder "Pharma BI - Phase 3 Cold Chain"): BI 6 cold-chain excursions (heat maps), BI 7 carrier OTIF &
-freight cost, BI 8 batch traceability - read dwh.mv_cold_chain_daily, fact_shipment_cold_chain, mv_batch_traceability.
+Phase 3 BI (folder "Pharma BI - Phase 3 Cold Chain"): BI 6 cold-chain excursions (heat maps) - reads
+dwh.mv_cold_chain_daily.
 KPI cards show the last 12 months, the change vs the 12 months before, and whether the target is met.
 Every BI panel logs its own fetch (time + rows) to audit.query_log (variant 'bi_dashboard'),
 which feeds the Daily Active Query Count and per-widget execution time on dashboard 5.
@@ -600,35 +600,6 @@ def record_accuracy_with_counts(panel):
     return panel
 
 
-def batch_links(panel):
-    """BI 8: the batch number in the table is a link that opens that batch (sets the Batch filter, keeps the time
-    range); the medicine is set too, so the batch is always in the Batch dropdown."""
-    panel["fieldConfig"]["overrides"].append(
-        {"matcher": {"id": "byName", "options": "batch"},
-         "properties": [{"id": "links", "value": [{
-             "title": "Open the journey of this batch",
-             "url": "/d/pharma-bi-trace/?var-area=${area:percentencode}&var-medicine=${__data.fields.medicine:percentencode}"
-                    "&var-show=${show:percentencode}&var-batch=${__value.raw}&${__url_time_range}"}]}]})
-    return panel
-
-
-def drill_links(panel, field):
-    """BI 8 drill-down: clicking a bar of the disease-area chart sets the Disease area filter (medicine back to All);
-    clicking a bar of the medicine chart sets the Medicine filter, so the batch list below shows its batches."""
-    if field == "area":
-        url = ("/d/pharma-bi-trace/?var-area=${__data.fields.area:percentencode}&var-medicine=All"
-               "&var-show=${show:percentencode}&${__url_time_range}")
-        title = "Show the medicines of this disease area"
-    else:
-        url = ("/d/pharma-bi-trace/?var-area=${area:percentencode}&var-medicine=${__data.fields.medicine:percentencode}"
-               "&var-show=${show:percentencode}&${__url_time_range}")
-        title = "List the batches of this medicine"
-    panel["fieldConfig"]["defaults"]["links"] = [{"title": title, "url": url}]
-    panel["options"]["tooltip"] = {"mode": "multi", "sort": "none"}
-    panel["options"]["legend"] = {"showLegend": True, "displayMode": "list", "placement": "bottom"}
-    return panel
-
-
 def collapsed_row(title, y, panels):
     """A section that starts closed; its panels sit inside the row (click the title to open)."""
     r = row(title, y)
@@ -657,7 +628,8 @@ FMT = {"usd": ("'FM\"$\"999,999,999,990'", "pct"), "count": ("'FM999,999,990'", 
        "usd_day": ("'FM\"$\"999,999,990\"/day\"'", "pct"), "count_day": ("'FM999,999,990\"/day\"'", "pct")}
 
 
-def kpi(title, desc, x, y, last_src, value_sql, fmt, higher_better, target=None, w=6, h=7, value_h=4, card_label=None):
+def kpi(title, desc, x, y, last_src, value_sql, fmt, higher_better, target=None, w=6, h=7, value_h=4, card_label=None,
+        note=None):
     """value_sql: 'SELECT <expr> AS v FROM ..., b WHERE ... AND {win}' (b.last = newest month).
     target: None, 'no_decline', or (op, number, label) with op in '>=', '<=', '=', 'between'.
     higher_better: True / False colours the change green or red; None shows the direction only (grey).
@@ -711,8 +683,9 @@ FROM c, p"""
                 "config": {"align": "center", "valign": "middle", "size": size, "color": color, "text": text_cfg},
                 "links": [], "oneClickMode": "off"}
     label = card_label or title
+    lab_top = 11 if note else 3          # a corner note (top right) pushes the label down a little
     elements = [
-        el("label", "text", {"mode": "fixed", "fixed": label, "field": ""}, 15, {"fixed": "#3d4450"}, 3, 75),
+        el("label", "text", {"mode": "fixed", "fixed": label, "field": ""}, 15, {"fixed": "#3d4450"}, lab_top, 75),
         el("value", "metric-value", {"mode": "field", "field": "last 12 months", "fixed": ""}, 32,
            {"fixed": KPI_INK}, 25, 38),
         el("change", "metric-value", {"mode": "field", "field": "vs previous 12 months", "fixed": ""}, 12,
@@ -720,6 +693,11 @@ FROM c, p"""
         el("target", "metric-value", {"mode": "field", "field": "target", "fixed": ""}, 12,
            {"field": "target", "fixed": "#6e7681"}, 81, 2),
     ]
+    if note:                             # small grey note in the top-right corner of the card
+        n = el("note", "text", {"mode": "fixed", "fixed": note, "field": ""}, 10, {"fixed": "#6e7681"}, 1, 89)
+        n["placement"]["left"] = 30
+        n["config"]["align"] = "right"
+        elements.append(n)
     p["options"] = {"inlineEditing": False, "showAdvancedTypes": True, "panZoom": False, "infinitePan": False,
                     "root": {"type": "frame", "name": "Element root", "elements": elements,
                              "background": {"color": {"fixed": "transparent"}},
@@ -1056,6 +1034,20 @@ def last_loaded_line(name, desc):
     return p
 
 
+def axis_label(panel, label):
+    """Name the y-axis of a time series / bar chart."""
+    for q in panel if isinstance(panel, list) else [panel]:
+        q["fieldConfig"]["defaults"].setdefault("custom", {})["axisLabel"] = label
+    return panel
+
+
+def last_loaded_only():
+    """Just the 'Last loaded' line (no dashboard name or description)."""
+    p = text("Last loaded: ${last_loaded}", 0, 0, w=24, h=2)
+    p["transparent"] = True
+    return p
+
+
 def p2_dashboard(uid, title, panels, extra_vars=()):
     board = bi_dashboard(uid, title, panels, variables=P2_VARS + list(extra_vars))
     has_header = board["panels"][0]["type"] == "text"
@@ -1315,59 +1307,13 @@ BI_P2_BOARDS = {"bi3_stock_health_replenishment": stock_bi, "bi4_expiry_risk_wri
                 "bi5_fefo_warehouse_operations": ops_bi}
 
 # ============================================================================= PHASE 3 BI
-# End-to-End Traceability & Cold Chain Performance: BI 6 cold-chain excursions, BI 7 carrier OTIF & freight,
-# BI 8 batch traceability. Sources: dwh.mv_cold_chain_daily, dwh.fact_shipment_cold_chain, dwh.mv_batch_traceability,
-# dwh.fact_sensor_reading / fact_thermal_exposure_hourly (detail panels).
+# End-to-End Traceability & Cold Chain Performance: BI 6 cold-chain excursions. Sources: dwh.mv_cold_chain_daily,
+# dwh.fact_sensor_reading (detail panel).
 CCD = "dwh.mv_cold_chain_daily"
 DATA_DAY = f"(SELECT max(day) FROM {CCD})"          # newest day of sensor data = "today" for Phase 3
 PROFILES = "SELECT 'All' UNION ALL SELECT 'Cold chain (2-8 C)' UNION ALL SELECT 'Ambient (15-25 C)'"
 F6 = "warehouse_name IN ($warehouse) AND ('$profile' = 'All' OR temperature_profile = '$profile')"
 F6T = f"{F6} AND $__timeFilter(day)"
-CARRIERS = "SELECT carrier_name FROM dwh.dim_carrier ORDER BY 1"
-SCF = ("(SELECT date_trunc('month', f.delivery_date)::date AS month_start, f.*, c.carrier_name, c.transport_mode, "
-       "w.warehouse_name, s.temperature_profile FROM dwh.fact_shipment_cold_chain f "
-       "JOIN dwh.dim_carrier c ON c.carrier_key = f.carrier_key "
-       "JOIN dwh.dim_shipment s ON s.shipment_key = f.shipment_key "
-       "LEFT JOIN dwh.dim_warehouse w ON w.warehouse_key = f.destination_warehouse_key "
-       f"WHERE c.carrier_name IN ($carrier) AND f.delivery_date <= {DATA_DAY}) x")
-TRC = ("(SELECT date_trunc('month', t.delivery_date)::date AS month_start, t.*, sc.max_shock_g, "
-       "dm.disease_category AS disease_area "
-       "FROM dwh.mv_batch_traceability t LEFT JOIN dwh.fact_shipment_cold_chain sc ON sc.shipment_id = t.shipment_id "
-       "LEFT JOIN dwh.dim_medicine dm ON dm.medicine_name = t.medicine_name AND dm.is_current "
-       f"WHERE t.delivery_date <= {DATA_DAY}) x")
-# A batch "needs review" when one of its lots was in a room during an out-of-range reading, or it travelled on a
-# trip with a critical knock (3.5 g or more) - the same rules as the BI 8 KPI cards.
-NEEDS_REVIEW = "(COALESCE(zone_excursions, 0) > 0 OR COALESCE(max_shock_g, 0) >= 3.5)"
-BI8_PICK = ("('$area' = 'All' OR disease_area = '$area') AND ('$medicine' = 'All' OR medicine_name = '$medicine') "
-            f"AND ('$show' = 'All batches' OR {NEEDS_REVIEW})")
-# Disease area = dim_medicine.disease_category from the source master data (7 areas x 9 medicines)
-AREAS = ("SELECT 'All' UNION ALL (SELECT DISTINCT disease_category FROM dwh.dim_medicine "
-         "WHERE is_current AND disease_category IS NOT NULL ORDER BY 1)")
-MEDICINES = ("SELECT 'All' UNION ALL (SELECT DISTINCT medicine_name FROM dwh.dim_medicine WHERE is_current "
-             "AND ('$area' = 'All' OR disease_category = '$area') AND medicine_name IN "
-             "(SELECT medicine_name FROM dwh.mv_batch_traceability WHERE warehouse_lot_id IS NOT NULL) ORDER BY 1)")
-# one row per batch with its review reason, for the two drill-down charts
-BATCH_STATUS = ("(SELECT disease_area AS area, medicine_name AS medicine, production_batch_id, "
-                "bool_or(COALESCE(zone_excursions, 0) > 0) AS r, bool_or(COALESCE(max_shock_g, 0) >= 3.5) AS k "
-                f"FROM {TRC} WHERE warehouse_lot_id IS NOT NULL AND $__timeFilter(delivery_date) GROUP BY 1, 2, 3) b")
-STATUS_COUNTS = ('count(*) FILTER (WHERE r AND k) AS "room excursion + knock", '
-                 'count(*) FILTER (WHERE r AND NOT k) AS "room excursion", '
-                 'count(*) FILTER (WHERE k AND NOT r) AS "knocked in transit", '
-                 'count(*) FILTER (WHERE NOT r AND NOT k) AS "no issue"')
-STATUS_COLORS = {"room excursion + knock": NAVY_DK, "room excursion": PLUM, "knocked in transit": BLUE,
-                 "no issue": "#c7ccd4"}
-SHOW_BATCHES = "SELECT 'Needs review' UNION ALL SELECT 'All batches'"
-# Readable dropdown: "B23-PLT01-000064 · Insulin Aspart · ⚠ room excursion" (value = the batch number only).
-# Needs-review batches first, then batches whose room has a logger (so the room chart is not empty), newest first.
-BATCHES = ("SELECT production_batch_id || ' · ' || min(medicine_name) || CASE "
-           "WHEN bool_or(COALESCE(zone_excursions, 0) > 0) AND bool_or(COALESCE(max_shock_g, 0) >= 3.5) "
-           "THEN ' · ⚠ room excursion + knock' "
-           "WHEN bool_or(COALESCE(zone_excursions, 0) > 0) THEN ' · ⚠ room excursion' "
-           "WHEN bool_or(COALESCE(max_shock_g, 0) >= 3.5) THEN ' · ⚠ knocked in transit' ELSE '' END AS __text, "
-           "production_batch_id AS __value "
-           f"FROM {TRC} WHERE warehouse_lot_id IS NOT NULL AND {BI8_PICK} "
-           f"GROUP BY production_batch_id ORDER BY bool_or({NEEDS_REVIEW}) DESC, "
-           "max((COALESCE(zone_readings, 0) > 0)::int) DESC, max(delivery_date) DESC, production_batch_id")
 HEAT_STEPS = [{"color": "#f2f6fa", "value": None}, {"color": RISK_61_90, "value": 1},
               {"color": RISK_31_60, "value": 3}, {"color": RISK_1_30, "value": 6}]
 
@@ -1381,23 +1327,6 @@ def status_history(title, desc, x, y, w, h, sql, steps, unit="short"):
     p["options"] = {"showValue": "auto", "rowHeight": 0.85, "colWidth": 0.92,
                     "legend": {"showLegend": True, "displayMode": "list", "placement": "bottom"},
                     "tooltip": {"mode": "single", "sort": "none"}}
-    return p
-
-
-def trend(title, desc, x, y, w, h, sql, x_field, unit="none", colors=None, dashed=()):
-    """Line chart over a numeric x axis (e.g. hours since dispatch), independent of the dashboard time range."""
-    p = _base(title, desc, "trend", x, y, w, h, sql)
-    p["fieldConfig"]["defaults"] = {"unit": unit, "color": {"mode": "palette-classic"},
-                                    "custom": {"drawStyle": "line", "lineWidth": 2, "fillOpacity": 0,
-                                               "showPoints": "never", "spanNulls": True}}
-    ov = [{"matcher": {"id": "byName", "options": n}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": c}}]}
-          for n, c in (colors or {}).items()]
-    ov += [{"matcher": {"id": "byName", "options": n}, "properties": [
-              {"id": "custom.lineStyle", "value": {"fill": "dash", "dash": [8, 6]}}, {"id": "custom.lineWidth", "value": 1}]}
-           for n in dashed]
-    p["fieldConfig"]["overrides"] = ov
-    p["options"] = {"xField": x_field, "legend": {"showLegend": True, "displayMode": "list", "placement": "bottom"},
-                    "tooltip": {"mode": "multi", "sort": "none"}}
     return p
 
 
@@ -1432,43 +1361,38 @@ COMPLIANCE = "round(100 - 100.0 * sum(excursion_readings) / NULLIF(sum(readings)
 
 # ----------------------------------------------------------------------------- BI 6. cold-chain excursions
 coldchain_bi = p3_dashboard("pharma-bi-coldchain", "BI 6 · Cold Chain Excursions: Warehouse Zones & In-Transit", [
-    last_loaded_line("BI 6 · Cold Chain Excursions", "Are medicines kept inside their allowed temperature range in warehouse rooms and on trucks, and where does it go wrong?"),
+    last_loaded_only(),
     row("1 · Cold-chain KPIs (last 12 months vs the 12 months before)", 2),
-    kpi("Temperature compliance", "% of all sensor readings inside the allowed range of the medicines they protect. "
+    kpi("Temperature compliance", "% of all sensor readings inside the allowed range of the medicines they protect, "
+        "for both cold chain (2-8 C) and ambient (15-25 C) medicines, in rooms and on trucks. "
         "Target: at least 99.5%", 0, 3, CCD,
         f"SELECT {COMPLIANCE} AS v FROM {CCD}, b WHERE {F6} AND {{win}}", "pct2", True, (">=", 99.5, "≥ 99.5%"),
-        w=4, card_label="Temperature compliance"),
+        w=5, card_label="Temperature compliance", note="cold chain + ambient"),
     kpi("Cold-room compliance", "% of readings in the refrigerated (2-8 C) warehouse rooms inside the range. "
-        "Target: at least 99.5%", 4, 3, CCD,
+        "Target: at least 99.5%", 5, 3, CCD,
         f"SELECT {COMPLIANCE} AS v FROM {CCD}, b WHERE {F6} AND zone_type = 'COLD' AND {{win}}", "pct2", True,
-        (">=", 99.5, "≥ 99.5%"), w=4, card_label="Cold-room compliance"),
+        (">=", 99.5, "≥ 99.5%"), w=5, card_label="Cold-room compliance"),
     kpi("In-transit compliance", "% of truck logger readings inside the range of the medicines on board. "
-        "Target: at least 99.5%", 8, 3, CCD,
+        "Target: at least 99.5%", 10, 3, CCD,
         f"SELECT {COMPLIANCE} AS v FROM {CCD}, b WHERE {F6} AND asset_type = 'Shipment' AND {{win}}", "pct2", True,
-        (">=", 99.5, "≥ 99.5%"), w=4, card_label="In-transit compliance"),
-    kpi("Excursion readings", "Readings outside the allowed range. Lower is better", 12, 3, CCD,
+        (">=", 99.5, "≥ 99.5%"), w=5, card_label="In-transit compliance"),
+    kpi("Excursion readings", "Readings outside the allowed range. Lower is better", 15, 3, CCD,
         f"SELECT sum(excursion_readings) AS v FROM {CCD}, b WHERE {F6} AND {{win}}", "count", False,
-        w=4, card_label="Excursion readings"),
-    kpi("Time out of range", "Hours medicines spent outside their allowed range (each out-of-range reading counts "
-        "for its reading interval: 3 h in rooms, 1 h on trucks). Lower is better", 16, 3, CCD,
-        f"SELECT round(sum(exposure_minutes) / 60.0) AS v FROM {CCD}, b WHERE {F6} AND {{win}}", "hours0", False,
-        w=4, card_label="Time out of range"),
+        w=5, card_label="Excursion readings"),
     kpi("Critical alerts", "Readings 3 C or more outside the range, or a shock of 3.5 g or more. Target: 0", 20, 3, CCD,
         f"SELECT sum(critical_readings) AS v FROM {CCD}, b WHERE {F6} AND {{win}}", "count", False, ("=", 0, "0"),
         w=4, card_label="Critical alerts"),
-    row("2 · Trends", 10),
-    bi(timeseries, "Monthly excursion readings: cold rooms, ambient rooms, trucks",
-       "Readings outside the allowed range each month, by where they happened", 0, 11, 12, 8, f"""
+    row("2 · Trend", 10),
+    axis_label(bi(timeseries, "Monthly excursion readings (number of readings): cold rooms, ambient rooms, trucks",
+       "Number of readings outside the allowed range each month, by where they happened (a count of readings, "
+       "not a temperature)", 0, 11, 24, 8, f"""
 SELECT month_start::timestamp AS time,
        CASE WHEN asset_type = 'Shipment' THEN 'trucks' WHEN zone_type = 'COLD' THEN 'cold rooms (2-8 C)'
             ELSE 'ambient rooms (15-25 C)' END AS metric,
        sum(excursion_readings) AS value
 FROM {CCD} WHERE {F6T} GROUP BY 1, 2 ORDER BY 1""", unit="short", multi=True,
        colors={"cold rooms (2-8 C)": BLUE, "ambient rooms (15-25 C)": AMBER, "trucks": PLUM}),
-    target_line(bi(timeseries, "Monthly temperature compliance (%) · target ≥ 99.5% (dashed line)",
-       "% of readings inside the allowed range each month", 12, 11, 12, 8, f"""
-SELECT month_start::timestamp AS time, 'compliance' AS metric, {COMPLIANCE} AS value
-FROM {CCD} WHERE {F6T} GROUP BY 1 ORDER BY 1""", unit="percent", color=TEAL), [99.5], 100),
+       "readings outside the range"),
     row("3 · Excursion heatmaps", 19),
     bi(status_history, "Warehouse zone heatmap: excursion readings per room and month",
        "One row per storage room, one cell per month; darker = more readings outside the allowed range "
@@ -1480,30 +1404,13 @@ FROM {CCD} WHERE {F6T} AND asset_type = 'WarehouseZone' GROUP BY 1, 2 ORDER BY 1
        "more, e.g. a dropped or bumped pallet): one row per carrier, one cell per month", 0, 33, 24, 7, f"""
 SELECT month_start::timestamp AS time, carrier_name AS metric, sum(shock_events) AS value
 FROM {CCD} WHERE {F6T} AND asset_type = 'Shipment' GROUP BY 1, 2 ORDER BY 1""", HEAT_STEPS),
-    row("4 · Where and how bad", 40),
-    bi(bar, "Rooms with the most excursions: too warm vs too cold",
-       "Top 10 storage rooms by readings outside the range, split into too warm and too cold", 0, 41, 8, 10, f"""
-SELECT storage_zone_id AS room, sum(high_readings) AS "too warm", sum(low_readings) AS "too cold"
-FROM {CCD} WHERE {F6T} AND asset_type = 'WarehouseZone' GROUP BY 1
-ORDER BY sum(excursion_readings) DESC LIMIT 10""", "room", unit="short", stacked=True,
-       colors={"too warm": SIENNA, "too cold": VIOLET}),
-    bi(bar, "How far outside the range (size of excursions)",
-       "Every out-of-range reading grouped by how many degrees it was outside the allowed range; "
-       "3 C or more is critical", 8, 41, 8, 10, f"""
-SELECT CASE WHEN f.degrees_outside < 1 THEN '1 under 1 C' WHEN f.degrees_outside < 2 THEN '2 1-2 C'
-            WHEN f.degrees_outside < 3 THEN '3 2-3 C' ELSE '4 3 C or more (critical)' END AS "degrees outside",
-       count(*) AS readings
-FROM dwh.fact_sensor_reading f
-LEFT JOIN dwh.dim_warehouse w ON w.warehouse_key = f.warehouse_key
-WHERE f.temp_excursion_ind = 1 AND $__timeFilter(f.event_ts) AND w.warehouse_name IN ($warehouse)
-  AND ('$profile' = 'All' OR (f.allowed_max_c <= 8) = ('$profile' = 'Cold chain (2-8 C)'))
-GROUP BY 1 ORDER BY 1""", "degrees outside", unit="short", horizontal=False, color_one=NAVY_DK),
-    bi(bar, "Humidity excursions by warehouse", "Readings above the logger's maximum humidity", 16, 41, 8, 10, f"""
+    row("4 · Humidity", 40),
+    bi(bar, "Humidity excursions by warehouse", "Readings above the logger's maximum humidity", 0, 41, 24, 8, f"""
 SELECT warehouse_name AS warehouse, sum(humidity_excursions) AS "humidity excursions"
 FROM {CCD} WHERE {F6T} GROUP BY 1 ORDER BY 2 DESC""", "warehouse", unit="short", color_one=BROWN_DK),
-    collapsed_row("Details: latest out-of-range readings (click to open)", 51, [
+    collapsed_row("Details: latest out-of-range readings (click to open)", 49, [
         bi(table, "Latest out-of-range readings", "The newest 200 readings outside the allowed range: where, when, "
-           "how warm or cold, and the allowed range", 0, 52, 24, 11, f"""
+           "how warm or cold, and the allowed range", 0, 50, 24, 11, f"""
 SELECT f.event_ts AS "time (UTC)", COALESCE(w.warehouse_name, '-') AS warehouse,
        COALESCE(z.storage_zone_id, 'truck ' || s.shipment_id) AS "room / truck", f.temperature_c AS "temp C",
        f.allowed_min_c || ' to ' || f.allowed_max_c || ' C' AS "allowed range", f.degrees_outside AS "degrees outside",
@@ -1523,202 +1430,296 @@ ORDER BY f.event_ts DESC LIMIT 200""",
 ], [variable("warehouse", "Warehouse", WAREHOUSES, multi=True), variable("profile", "Temperature profile", PROFILES),
     last_loaded_var("sensor")])
 
-# ----------------------------------------------------------------------------- BI 7. carrier OTIF & freight cost
-SHOCK_SHARE = "round(100.0 * avg((COALESCE(max_shock_g, 0) >= 2.5)::int), 1)"
-carrier_bi = p3_dashboard("pharma-bi-carriers", "BI 7 · Carrier Delivery Performance & Freight Cost", [
-    last_loaded_line("BI 7 · Carrier Delivery Performance & Freight Cost", "Which carriers deliver on time, complete and undamaged, and what does each one cost?"),
-    row("1 · Delivery & cost KPIs (last 12 months vs the 12 months before)", 2),
-    kpi("Inbound OTIF", "% of shipments where every line arrived on time and in full. Target: at least 95%", 0, 3, SCF,
-        f"SELECT round(100.0 * avg(otif_ind), 1) AS v FROM {SCF}, b WHERE {{win}}", "pct", True, (">=", 95, "≥ 95%"),
-        w=4, card_label="Inbound OTIF"),
-    kpi("On-time delivery", "% of shipments delivered by the promised date. Target: at least 95%", 4, 3, SCF,
-        f"SELECT round(100.0 * avg(on_time_ind), 1) AS v FROM {SCF}, b WHERE {{win}}", "pct", True, (">=", 95, "≥ 95%"),
-        w=4, card_label="On-time delivery"),
-    kpi("In-full delivery", "% of shipments where every pack arrived (nothing short or damaged). Target: at least 98%",
-        8, 3, SCF, f"SELECT round(100.0 * avg(in_full_ind), 1) AS v FROM {SCF}, b WHERE {{win}}", "pct", True,
-        (">=", 98, "≥ 98%"), w=4, card_label="In-full delivery"),
-    kpi("Damaged or short on arrival", "Damaged + missing packs / packs shipped. Target: at most 0.5%", 12, 3, SCF,
-        f"SELECT round(100.0 * (sum(damaged_qty) + sum(short_qty)) / NULLIF(sum(shipped_qty), 0), 3) AS v "
-        f"FROM {SCF}, b WHERE {{win}}", "pct2", False, ("<=", 0.5, "≤ 0.5%"), w=4, card_label="Damaged or short on arrival"),
-    kpi("Freight cost per pack", "Freight bill / packs shipped. Lower is better (no fixed target: air and refrigerated "
-        "trucks cost more for a reason)", 16, 3, SCF,
-        f"SELECT round(sum(freight_cost_usd) / NULLIF(sum(shipped_qty), 0), 2) AS v FROM {SCF}, b WHERE {{win}}",
-        "usd2", False, w=4, card_label="Freight cost per pack"),
-    kpi("Shipments with a shock", "% of trips whose logger recorded a shock of 2.5 g or more. Lower is better. "
-        "Shocks per carrier and month: heat map on BI 6; per carrier: the scorecard below", 20, 3,
-        SCF, f"SELECT {SHOCK_SHARE} AS v FROM {SCF}, b WHERE {{win}}", "pct", False, w=4,
-        card_label="Shipments with a shock"),
-    row("2 · Trends", 10),
-    target_line(bi(timeseries, "Monthly inbound OTIF (%) · target ≥ 95% (dashed line)",
-       "% of shipments on time and in full each month. Only about 25 shipments a month, so one late shipment moves a "
-       "month by about 4 points; the small chart below shows how many shipments each month is based on",
-       0, 11, 12, 5, f"""
-SELECT month_start::timestamp AS time, 'OTIF' AS metric, round(100.0 * avg(otif_ind), 1) AS value
-FROM {SCF} WHERE $__timeFilter(delivery_date) GROUP BY 1 ORDER BY 1""", unit="percent", color=BLUE), [95], 100),
-    bi(timeseries, "Shipments per month (what each OTIF % above is based on)", "Number of shipments delivered each "
-       "month", 0, 16, 12, 4, f"""
-SELECT month_start::timestamp AS time, 'shipments' AS metric, count(*) AS value
-FROM {SCF} WHERE $__timeFilter(delivery_date) GROUP BY 1 ORDER BY 1""", unit="short", color=BLUE, draw="bars"),
-    bi(timeseries, "Monthly freight cost per pack ($)", "Freight bill / packs shipped each month", 12, 11, 12, 9, f"""
-SELECT month_start::timestamp AS time, 'cost per pack' AS metric,
-       round(sum(freight_cost_usd) / NULLIF(sum(shipped_qty), 0), 3) AS value
-FROM {SCF} WHERE $__timeFilter(delivery_date) GROUP BY 1 ORDER BY 1""", unit="currencyUSD", color=AMBER),
-    row("3 · By carrier", 20),
-    bi(bar, "On time vs in full by carrier (%)", "Which part of OTIF each carrier misses: being late or arriving "
-       "incomplete. The label shows how many shipments each carrier made", 0, 21, 12, 9, f"""
-SELECT carrier_name || ' (' || count(*) || ')' AS carrier, round(100.0 * avg(on_time_ind), 1) AS "on time %",
-       round(100.0 * avg(in_full_ind), 1) AS "in full %"
-FROM {SCF} WHERE $__timeFilter(delivery_date) GROUP BY carrier_name ORDER BY avg(otif_ind)""", "carrier",
-       unit="percent", colors={"on time %": TEAL, "in full %": PLUM}),
-    bi(bar, "Freight cost per pack by carrier ($)", "Freight bill / packs shipped; the label shows the transport mode",
-       12, 21, 12, 9, f"""
-SELECT carrier_name || ' (' || min(transport_mode) || ')' AS carrier,
-       round(sum(freight_cost_usd) / NULLIF(sum(shipped_qty), 0), 3) AS "cost per pack"
-FROM {SCF} WHERE $__timeFilter(delivery_date) GROUP BY carrier_name ORDER BY 2 DESC""", "carrier",
-       unit="currencyUSD", color_one=VIOLET),
-    row("4 · Damage, exceptions and cost per mile", 30),
-    target_line(bi(bar, "Damaged or short on arrival by carrier (%) · target ≤ 0.5% (dashed line)",
-       "Damaged + missing packs / packs shipped, per carrier (the label shows the number of shipments)", 0, 31, 8, 9, f"""
-SELECT carrier_name || ' (' || count(*) || ')' AS carrier,
-       round(100.0 * (sum(damaged_qty) + sum(short_qty)) / NULLIF(sum(shipped_qty), 0), 3) AS "damaged or short %"
-FROM {SCF} WHERE $__timeFilter(delivery_date) GROUP BY carrier_name ORDER BY 2 DESC""", "carrier", unit="percent",
-       color_one=SIENNA), [0.5], 0.6),
-    bi(bar, "Delivery exceptions by reason", "Why delivery lines were late or not in full (one shipment can have "
-       "several lines)", 8, 31, 8, 9, f"""
-SELECT dp.delivery_exception_reason AS reason, count(*) AS "delivery lines"
-FROM dwh.fact_inbound_delivery f
-JOIN dwh.dim_carrier c ON c.carrier_key = f.carrier_key
-JOIN dwh.dim_delivery_profile dp ON dp.delivery_profile_key = f.delivery_profile_key
-WHERE c.carrier_name IN ($carrier) AND f.delivery_date <= {DATA_DAY} AND $__timeFilter(f.delivery_date)
-  AND dp.delivery_exception_reason <> 'None'
-GROUP BY 1 ORDER BY 2 DESC""", "reason", unit="short", color_one=LAVENDER),
-    bi(bar, "Freight cost per mile by transport mode ($)", "Road, refrigerated road and air compared", 16, 31, 8, 9, f"""
-SELECT transport_mode AS mode, round(sum(freight_cost_usd) / NULLIF(sum(distance_miles), 0), 2) AS "cost per mile"
-FROM {SCF} WHERE $__timeFilter(delivery_date) GROUP BY 1 ORDER BY 2 DESC""", "mode", unit="currencyUSD",
-       horizontal=False, color_one=NAVY_DK),
-    collapsed_row("Details: carrier scorecard (click to open)", 40, [
-        bi(table, "Carrier scorecard", "Every measure per carrier for the selected time range", 0, 41, 24, 8, f"""
-SELECT carrier_name AS carrier, min(transport_mode) AS mode, count(*) AS shipments,
-       round(100.0 * avg(otif_ind), 1) AS "OTIF %", round(100.0 * avg(on_time_ind), 1) AS "on time %",
-       round(100.0 * avg(in_full_ind), 1) AS "in full %", round(avg(delivery_delay_days), 2) AS "avg delay days", sum(damaged_qty) AS "damaged packs",
-       sum(short_qty) AS "short packs",
-       round(sum(freight_cost_usd)) AS "freight $", round(sum(freight_cost_usd) / NULLIF(sum(shipped_qty), 0), 3) AS "$ per pack",
-       round(sum(freight_cost_usd) / NULLIF(sum(distance_miles), 0), 2) AS "$ per mile",
-       {SHOCK_SHARE} AS "shock trips %", round(100.0 * avg(cold_chain_intact_ind), 1) AS "temp intact %"
-FROM {SCF} WHERE $__timeFilter(delivery_date) GROUP BY carrier_name ORDER BY "OTIF %" DESC"""),
+BI_P3_BOARDS = {"bi6_cold_chain_excursions": coldchain_bi}
+
+# ============================================================================= PHASE 4: Enterprise Fact Constellation
+# BI 9 (folder "Pharma BI - Phase 4 Enterprise") reads the constellation summary tables built by the master DAG 05:
+#   dwh.mv_enterprise_360_monthly (month x warehouse x medicine), dwh.mv_enterprise_demand_monthly (month x medicine)
+#   and dwh.mv_replenishment_actions (latest day x warehouse x medicine), plus the Phase 3 cold-chain table.
+BI4_DIR = ROOT / "grafana/provisioning/dashboards/bi_phase4"
+E360 = "dwh.mv_enterprise_360_monthly"
+EDM = "dwh.mv_enterprise_demand_monthly"
+RA = "dwh.mv_replenishment_actions"
+EF = f"{IW} AND $__timeFilter(month_start)"
+DW = "('$cold' = 'All' OR is_cold_chain = ('$cold' = 'Cold chain only'))"
+CCW = ("warehouse_name IN ($warehouse) AND ('$cold' = 'All' OR "
+       "(temperature_profile = 'Cold chain (2-8 C)') = ('$cold' = 'Cold chain only'))")
+LAST_LOADED_SQL["enterprise"] = """
+SELECT COALESCE(to_char(max(executed_at) AT TIME ZONE 'UTC', 'DD Mon YYYY HH24:MI') || ' UTC', 'not yet')
+       || '  ·  stock data up to ' || COALESCE(to_char((SELECT max(as_of_date) FROM dwh.mv_replenishment_actions), 'DD Mon YYYY'), '-')
+FROM audit.etl_step_log WHERE step_name = '35_p4_refresh_constellation.sql' AND status = 'success'"""
+ACTION_COLORS = [{"matcher": {"id": "byName", "options": "action"}, "properties": [
+    {"id": "custom.cellOptions", "value": {"type": "color-text"}},
+    {"id": "mappings", "value": [
+        {"type": "regex", "options": {"pattern": ".* now$", "result": {"color": CRITICAL, "index": 0}}},
+        {"type": "regex", "options": {"pattern": ".* soon$", "result": {"color": RISK_31_60, "index": 1}}}]}]}]
+LAST12_E = f"month_start > (SELECT max(month_start) FROM {E360}) - interval '12 months'"
+LAST12_CC = f"day > (SELECT max(day) FROM {CCD}) - 365"
+
+
+def p4_dashboard(uid, title, panels, variables):
+    board = p3_dashboard(uid, title, panels, variables)
+    board["tags"] = ["phase4", "pharma", "bi", "constellation"]
+    return board
+
+
+enterprise_bi = p4_dashboard("pharma-bi-enterprise", "BI 9 · 360° Inventory Intelligence", [
+    last_loaded_line("BI 9 · 360° Inventory Intelligence", "Do we have the right stock for what customers need, "
+                     "which medicine in which warehouse must be reordered, moved or sold first, and is it kept cold?"),
+    row("1 · Enterprise KPIs: demand, stock, waste and cold chain (last 12 months vs the 12 months before)", 2),
+    kpi("Hospital fill rate", "% of the packs hospitals requested that were supplied (1 - unfulfilled / requested), "
+        "from the Phase 1 hospital demand fact. Hospitals are not linked to one warehouse, so this card follows the "
+        "Cold chain filter but not the Warehouse filter. Target: at least 99.5%", 0, 3, EDM,
+        f"SELECT round(100 - 100.0 * sum(hospital_unfulfilled) / NULLIF(sum(hospital_requested), 0), 2) AS v "
+        f"FROM {EDM}, b WHERE {DW} AND {{win}}", "pct2", True, (">=", 99.5, "≥ 99.5%"), w=5,
+        card_label="Hospital fill rate", note="all warehouses"),
+    kpi("Days of cover", "Available stock / daily packs shipped: how many days the stock would last (same rule as "
+        "BI 3). Target 30-90 days", 5, 3, E360,
+        f"SELECT round(sum(available_qty_sum)::numeric / NULLIF(sum(shipped_qty), 0), 1) AS v FROM {E360}, b "
+        f"WHERE {IW} AND {{win}}", "days1", None, ("between", (30, 90), "30 - 90 days"), w=5, card_label="Days of cover"),
+    kpi("Stockout rate", "% of warehouse x medicine days with no available stock. Target: at most 2%", 10, 3, E360,
+        f"SELECT round(100.0 * sum(stockout_days) / NULLIF(sum(days_with_data), 0), 2) AS v FROM {E360}, b "
+        f"WHERE {IW} AND {{win}}", "pct2", False, ("<=", 2, "≤ 2%"), w=5, card_label="Stockout rate"),
+    kpi("Write-off value", "Money lost to expired and damaged packs in the warehouses ((expired + damaged packs) x "
+        "unit cost). Lower is better", 15, 3, E360,
+        f"SELECT round(sum(expired_value_usd + damaged_value_usd)) AS v FROM {E360}, b WHERE {IW} AND {{win}}",
+        "usd", False, w=5, card_label="Write-off value"),
+    kpi("Temperature compliance", "% of sensor readings (warehouse rooms and trucks) inside the allowed temperature "
+        "range, from the Phase 3 cold-chain mart. Target: at least 99.5%", 20, 3, CCD,
+        f"SELECT {COMPLIANCE} AS v FROM {CCD}, b WHERE {CCW} AND {{win}}", "pct2", True, (">=", 99.5, "≥ 99.5%"),
+        w=4, card_label="Temperature compliance", note="rooms + trucks"),
+    row("2 · Stock, supply and demand over time", 10),
+    target_line(bi(timeseries, "Monthly days of cover · target 30-90 days (dashed lines)",
+       "Available stock / daily packs shipped, per month. Between the two dashed lines is healthy", 0, 11, 12, 8, f"""
+SELECT month_start::timestamp AS time, 'days of cover' AS metric,
+       round(sum(available_qty_sum)::numeric / NULLIF(sum(shipped_qty), 0), 1) AS value
+FROM {E360} WHERE {EF} GROUP BY 1 ORDER BY 1""", unit="suffix: days", color=TEAL), [30, 90], 100),
+    axis_label(bi(timeseries, "Monthly packs in vs out (number of packs): received from plants vs shipped to customers",
+       "Supply (packs delivered into the warehouses) against demand (packs shipped out to pharmacies and hospitals) "
+       "each month. When the blue line stays above the amber one, stock builds up", 12, 11, 12, 8, f"""
+SELECT month_start::timestamp AS time, 'received from plants' AS metric, sum(received_qty) AS value
+FROM {E360} WHERE {EF} GROUP BY 1
+UNION ALL
+SELECT month_start::timestamp, 'shipped to customers', sum(shipped_qty) FROM {E360} WHERE {EF} GROUP BY 1
+ORDER BY 1""", unit="short", multi=True, colors={"received from plants": BLUE, "shipped to customers": AMBER}),
+       "packs"),
+    row("3 · Where to act (latest day of stock data)", 19),
+    bi(bar, "10 therapeutic categories with the fewest days of cover (latest day)",
+       "Stock today / average daily packs shipped over the last 90 days, per therapeutic category: the 10 lowest, "
+       "because they are the closest to running out. Healthy is 30-90 days; under 30 days is at risk", 0, 20, 12, 9, f"""
+SELECT therapeutic_category AS category,
+       round(sum(available_today)::numeric / NULLIF(sum(avg_daily_shipped), 0), 1) AS "days of cover"
+FROM {RA} WHERE {IW} GROUP BY 1 HAVING sum(avg_daily_shipped) > 0
+ORDER BY 2 ASC LIMIT 10""", "category", unit="suffix: days", color_one=PLUM),
+    bi(bar, "Readings outside the temperature range by warehouse (last 12 months of sensor data)",
+       "Number of sensor readings outside the allowed range in each warehouse's rooms and on the trucks going to it "
+       "(the details are on BI 6)", 12, 20, 12, 9, f"""
+SELECT warehouse_name AS warehouse, sum(excursion_readings) AS "readings outside the range"
+FROM {CCD} WHERE {CCW} AND {LAST12_CC} GROUP BY 1 ORDER BY 2 DESC""", "warehouse", unit="short", color_one=SIENNA),
+    row("4 · Warehouse scorecard (last 12 months)", 29),
+    bi(table, "Warehouse scorecard: stock, waste and cold chain in one row per warehouse",
+       "Last 12 months of stock data (and of sensor data for temperature compliance). Status = Needs attention when "
+       "a target is missed (days of cover outside 30-90, stockout rate above 2%, space used above 85%, temperature "
+       "compliance below 99.5%) or a medicine must be reordered or transferred now", 0, 30, 24, 8, f"""
+WITH e AS (
+    SELECT warehouse_name, max(total_capacity_packs) AS cap,
+           round(sum(available_qty_sum)::numeric / NULLIF(sum(shipped_qty), 0), 1) AS cover,
+           round(100.0 * sum(stockout_days) / NULLIF(sum(days_with_data), 0), 2) AS stockout,
+           round(sum(inventory_value_sum) / NULLIF(count(DISTINCT month_start), 0) / 30.4) AS avg_value,
+           round(sum(at_risk_value_sum) / NULLIF(count(DISTINCT month_start), 0) / 30.4) AS avg_at_risk,
+           round(sum(expired_value_usd + damaged_value_usd)) AS writeoff
+    FROM {E360} WHERE {IW} AND {LAST12_E} GROUP BY 1),
+sp AS (
+    SELECT warehouse_name, round(100.0 * avg(c) / NULLIF(max(k), 0), 1) AS space
+    FROM (SELECT warehouse_name, snapshot_date, sum(closing_qty) AS c, max(total_capacity_packs) AS k
+          FROM {INV} WHERE {IW} AND snapshot_date > (SELECT max(snapshot_date) FROM {INV}) - 365 GROUP BY 1, 2) x
+    GROUP BY 1),
+cc AS (SELECT warehouse_name, {COMPLIANCE} AS compliance FROM {CCD} WHERE {CCW} AND {LAST12_CC} GROUP BY 1),
+a AS (SELECT warehouse_name, count(*) FILTER (WHERE priority = 1) AS now_n, count(*) FILTER (WHERE priority = 2) AS soon_n
+      FROM {RA} WHERE {IW} GROUP BY 1)
+SELECT e.warehouse_name AS warehouse, e.cover AS "days of cover", e.stockout AS "stockout %",
+       sp.space AS "space used %", e.avg_value AS "avg stock value $",
+       e.avg_at_risk AS "avg value expiring ≤ 90 days $", e.writeoff AS "write-offs $",
+       cc.compliance AS "temperature compliance %", a.now_n AS "act now", a.soon_n AS "act soon",
+       CASE WHEN e.cover NOT BETWEEN 30 AND 90 OR e.stockout > 2 OR sp.space > 85 OR cc.compliance < 99.5
+                 OR a.now_n > 0 THEN 'Needs attention' ELSE 'OK' END AS status
+FROM e LEFT JOIN sp USING (warehouse_name) LEFT JOIN cc USING (warehouse_name) LEFT JOIN a USING (warehouse_name)
+ORDER BY (a.now_n > 0) DESC, e.stockout DESC""",
+       overrides=[{"matcher": {"id": "byName", "options": "status"}, "properties": [
+           {"id": "custom.cellOptions", "value": {"type": "color-text"}},
+           {"id": "mappings", "value": [{"type": "value", "options": {
+               "OK": {"color": GOOD, "index": 0, "text": "✔ OK"},
+               "Needs attention": {"color": CRITICAL, "index": 1, "text": "✖ Needs attention"}}}]}]}]),
+    row("5 · Action list: what to reorder, transfer or sell first", 38),
+    bi(table, "Action list (most urgent first)",
+       "Medicines in warehouses that need an action. Suggested packs: reorder / transfer = packs needed to reach 60 "
+       "days of cover; too much stock = packs above 90 days of cover. Transfer from = the warehouse with the most spare "
+       "stock of the same medicine (more than 180 days of cover)", 0, 39, 24, 11, f"""
+SELECT action, warehouse_name AS warehouse, medicine_name AS medicine,
+       CASE WHEN is_cold_chain THEN 'yes' ELSE 'no' END AS "cold chain",
+       suggested_packs AS "suggested packs", transfer_from AS "transfer from",
+       available_today AS "stock today", avg_daily_shipped AS "shipped per day", cover_days AS "days of cover",
+       on_the_way AS "on the way", cover_with_way AS "days incl. on the way", next_arrival AS "next arrival",
+       round(at_risk_value_today) AS "value expiring ≤ 90 days $"
+FROM {RA} WHERE {IW} AND priority <= 4
+ORDER BY priority, cover_with_way NULLS LAST, at_risk_value_today DESC""", overrides=ACTION_COLORS),
+    collapsed_row("Details: demand vs supply per medicine, last 12 months (click to open)", 50, [
+        bi(table, "Demand vs supply per medicine (last 12 months, all warehouses)",
+           "Drill-across the marts on the conformed medicine and month: pharmacy sales and hospital demand (Phase 1), "
+           "plant releases and warehouse shipments (Phase 2)", 0, 51, 24, 11, f"""
+SELECT medicine_name AS medicine, therapeutic_category AS category,
+       CASE WHEN is_cold_chain THEN 'yes' ELSE 'no' END AS "cold chain",
+       sum(pharmacy_packs_sold) AS "pharmacy packs sold", sum(hospital_consumed) AS "hospital packs used",
+       round(100 - 100.0 * sum(hospital_unfulfilled) / NULLIF(sum(hospital_requested), 0), 2) AS "hospital fill %",
+       sum(packs_released) AS "packs released by plants", sum(warehouse_packs_received) AS "packs received",
+       sum(warehouse_packs_shipped) AS "packs shipped",
+       round(100.0 * sum(warehouse_packs_received) / NULLIF(sum(warehouse_packs_shipped), 0), 1) AS "in vs out %"
+FROM {EDM} WHERE {DW} AND month_start > (SELECT max(month_start) FROM {EDM}) - interval '12 months'
+GROUP BY 1, 2, 3 ORDER BY sum(warehouse_packs_shipped) DESC"""),
     ]),
-], [variable("carrier", "Carrier", CARRIERS, multi=True), last_loaded_var("sensor")])
+], P2_VARS + [last_loaded_var("enterprise")])
 
-# ----------------------------------------------------------------------------- BI 8. batch traceability
-trace_bi = p3_dashboard("pharma-bi-trace", "BI 8 · Batch Traceability: Plant to Warehouse Shelf", [
-    last_loaded_line("BI 8 · Batch Traceability", "Click a disease area, then a medicine, then a batch number to follow that batch from plant to truck to room."),
-    row("1 · Traceability KPIs (all batches, last 12 months vs the 12 months before)", 2),
-    kpi("Traceability coverage", "% of delivery lines that can be followed to a warehouse lot (batch -> truck -> "
-        "shelf). Target: 100%", 0, 3, TRC,
-        f"SELECT round(100.0 * count(warehouse_lot_id) / NULLIF(count(*), 0), 1) AS v FROM {TRC}, b WHERE {{win}}",
-        "pct", True, (">=", 100, "100%"), w=4, card_label="Traceability coverage"),
-    kpi("Batches with a critical knock in transit", "Batches carried on a trip whose logger recorded a shock of "
-        "3.5 g or more (a critical alert: the packs may be damaged and QA should inspect them). Truck temperatures "
-        "are on BI 6. Lower is better", 4, 3, TRC,
-        f"SELECT count(DISTINCT production_batch_id) FILTER (WHERE max_shock_g >= 3.5) AS v FROM {TRC}, b WHERE {{win}}",
-        "count", False, w=4, card_label="Batches knocked in transit"),
-    kpi("Batches stored during an excursion", "Batches with a lot in a room that had at least one out-of-range "
-        "reading while the lot was there (for quality review). Lower is better", 8, 3, TRC,
-        f"SELECT count(DISTINCT production_batch_id) FILTER (WHERE zone_excursions > 0) AS v FROM {TRC}, b WHERE {{win}}",
-        "count", False, w=4, card_label="Batches exposed to an excursion"),
-    kpi("Share of batches exposed", "Exposed batches / all batches delivered. Lower is better", 12, 3, TRC,
-        f"SELECT round(100.0 * count(DISTINCT production_batch_id) FILTER (WHERE zone_excursions > 0) "
-        f"/ NULLIF(count(DISTINCT production_batch_id), 0), 1) AS v FROM {TRC}, b WHERE {{win}}",
-        "pct", False, w=4, card_label="Share of batches exposed"),
-    kpi("Lots in a monitored room", "% of warehouse lots stored in a room that has a temperature logger, so the "
-        "storage conditions can be proven. Target: 100% (Good Distribution Practice expects every storage area "
-        "holding medicines to be temperature-mapped and monitored)", 16, 3, TRC,
-        f"SELECT round(100.0 * count(*) FILTER (WHERE zone_readings > 0) / NULLIF(count(warehouse_lot_id), 0), 1) AS v "
-        f"FROM {TRC}, b WHERE {{win}}", "pct", True, (">=", 100, "100%"), w=4, card_label="Lots in a monitored room"),
-    kpi("Batches traced", "Distinct batches delivered (and traceable). No target", 20, 3, TRC,
-        f"SELECT count(DISTINCT production_batch_id) AS v FROM {TRC}, b WHERE {{win}}", "count", None, w=4,
-        card_label="Batches traced"),
-    row("2 · Find batches to check: click a disease area, then a medicine", 10),
-    drill_links(bi(bar, "Batches by disease area: click a bar to see its medicines",
-       "Every batch delivered in the selected time range, split by why it needs a quality check (no issue = grey). "
-       "Hover for the numbers; click a bar to set the Disease area filter", 0, 11, 12, 9, f"""
-SELECT area, {STATUS_COUNTS} FROM {BATCH_STATUS}
-GROUP BY 1 ORDER BY count(*) FILTER (WHERE r OR k) DESC""", "area", unit="short", colors=STATUS_COLORS,
-       stacked=True), "area"),
-    drill_links(bi(bar, "Batches by medicine: click a bar to list its batches below",
-       "Medicines of the selected disease area (top 15 by batches needing review when the area is All), split by why "
-       "the batches need a check. Hover for the numbers; click a bar to set the Medicine filter", 12, 11, 12, 9, f"""
-SELECT medicine, {STATUS_COUNTS} FROM {BATCH_STATUS}
-WHERE ('$area' = 'All' OR area = '$area')
-GROUP BY 1 ORDER BY count(*) FILTER (WHERE r OR k) DESC, count(*) DESC LIMIT 15""", "medicine", unit="short",
-       colors=STATUS_COLORS, stacked=True), "medicine"),
-    row("3 · Batches to check: click a batch number to open its journey below", 20),
-    batch_links(bi(table, "Batches to check", "One row per warehouse lot. Follows the Medicine and Show filters "
-       "(Needs review = the lot was in a room during an out-of-range reading, or the batch was knocked 3.5 g or more "
-       "in transit). Click a batch number to open its journey in the section below", 0, 21, 24, 10, f"""
-SELECT production_batch_id AS batch, medicine_name AS medicine, CASE WHEN is_cold_chain THEN 'yes' ELSE 'no' END AS "cold chain",
-       CASE WHEN COALESCE(zone_excursions, 0) > 0 AND COALESCE(max_shock_g, 0) >= 3.5 THEN 'room excursion + knock'
-            WHEN COALESCE(zone_excursions, 0) > 0 THEN 'room excursion'
-            WHEN COALESCE(max_shock_g, 0) >= 3.5 THEN 'knocked in transit' ELSE '-' END AS "why check",
-       warehouse_name AS warehouse, storage_zone_id AS room, warehouse_lot_id AS lot, lot_first_day AS "in stock from",
-       lot_last_day AS "to", zone_excursions AS "room excursions", zone_min_temp_c AS "room min C",
-       zone_max_temp_c AS "room max C", round(max_shock_g, 1) AS "truck max shock g",
-       packs_on_last_day AS "packs now", last_status AS status
-FROM {TRC} WHERE warehouse_lot_id IS NOT NULL AND {BI8_PICK} AND $__timeFilter(delivery_date)
-ORDER BY {NEEDS_REVIEW} DESC, zone_excursions DESC NULLS LAST, max_shock_g DESC NULLS LAST, lot_last_day DESC""")),
-    row("4 · The selected batch ($batch)", 31),
-    bi(table, "Journey of the selected batch", "Every delivery line of the batch: plant -> truck -> warehouse lot -> room",
-       0, 32, 24, 6, """
-SELECT plant_name AS plant, release_date AS released, expiry_date AS expires, shipment_id AS shipment,
-       carrier_name AS carrier, dispatch_date AS dispatched, delivery_date AS delivered,
-       CASE WHEN otif_ind = 1 THEN 'yes' ELSE 'no' END AS "on time & in full",
-       transit_min_temp_c || ' to ' || transit_max_temp_c || ' C' AS "truck temp", transit_excursions AS "truck excursions",
-       warehouse_name AS warehouse, warehouse_lot_id AS lot, storage_zone_id AS room,
-       lot_first_day AS "in stock from", lot_last_day AS "to", packs_on_last_day AS "packs now", last_status AS status,
-       zone_excursions AS "room excursions while stored", zone_max_temp_c AS "room max C"
-FROM dwh.mv_batch_traceability WHERE production_batch_id = '$batch'
-  AND delivery_date <= (SELECT max(day) FROM dwh.mv_cold_chain_daily)
-ORDER BY dispatch_date, shipment_line_no"""),
-    bi(trend, "Truck temperature during transport (selected batch)",
-       "Hours since dispatch on the x axis. If the batch went on several trucks, the lines show the coldest and the "
-       "warmest truck reading for each hour; dashed lines = allowed range", 0, 38, 12, 9, """
-SELECT floor(extract(epoch FROM f.event_ts - s.dispatch_date::timestamptz) / 3600)::int AS "hours since dispatch",
-       min(f.temperature_c) AS "coldest truck", max(f.temperature_c) AS "warmest truck",
-       max(f.allowed_min_c) AS "allowed min", min(f.allowed_max_c) AS "allowed max"
-FROM dwh.fact_sensor_reading f JOIN dwh.dim_shipment s ON s.shipment_key = f.shipment_key
-WHERE s.shipment_id IN (SELECT shipment_id FROM dwh.mv_batch_traceability WHERE production_batch_id = '$batch'
-                        AND delivery_date <= (SELECT max(day) FROM dwh.mv_cold_chain_daily))
-GROUP BY 1 ORDER BY 1""", "hours since dispatch", unit="celsius",
-       colors={"coldest truck": BLUE, "warmest truck": SIENNA, "allowed min": TARGET_INK, "allowed max": TARGET_INK},
-       dashed=("allowed min", "allowed max")),
-    bi(trend, "Room temperature while in stock (selected batch)",
-       "Days since the lot arrived on the x axis: the coldest and warmest reading of the batch's rooms each day; "
-       "dashed lines = allowed range. Empty when the batch's room has no temperature logger (see the monitored-room KPI); "
-       "batches whose rooms are monitored are listed first in the Batch filter", 12, 38, 12, 9, """
-SELECT (h.hour_start::date - t.lot_first_day) AS "days in stock",
-       min(h.min_temp_c) AS "coldest reading", max(h.max_temp_c) AS "warmest reading",
-       max(z.temp_min_c) AS "allowed min", min(z.temp_max_c) AS "allowed max"
-FROM dwh.mv_batch_traceability t
-JOIN dwh.dim_storage_zone z ON z.storage_zone_id = t.storage_zone_id
-JOIN dwh.fact_thermal_exposure_hourly h ON h.storage_zone_key = z.storage_zone_key
-     AND h.hour_start >= t.lot_first_day::timestamptz AND h.hour_start < (t.lot_last_day + 1)::timestamptz
-WHERE t.production_batch_id = '$batch'
-GROUP BY 1 ORDER BY 1""", "days in stock", unit="celsius",
-       colors={"coldest reading": TEAL, "warmest reading": AMBER, "allowed min": TARGET_INK, "allowed max": TARGET_INK},
-       dashed=("allowed min", "allowed max")),
-    row("5 · By warehouse", 47),
-    bi(bar, "Batches stored during an excursion, by warehouse", "Distinct batches with a lot in a room that had an "
-       "out-of-range reading while the lot was there (selected time range, disease area and medicine)", 0, 48, 24, 8, f"""
-SELECT warehouse_name AS warehouse, count(DISTINCT production_batch_id) AS batches
-FROM {TRC} WHERE zone_excursions > 0 AND ('$area' = 'All' OR disease_area = '$area')
-  AND ('$medicine' = 'All' OR medicine_name = '$medicine') AND $__timeFilter(delivery_date)
-GROUP BY 1 ORDER BY 2 DESC""", "warehouse", unit="short", color_one=PLUM_DK),
-], [variable("area", "Disease area", AREAS), variable("medicine", "Medicine", MEDICINES),
-    variable("show", "Show", SHOW_BATCHES),
-    variable("batch", "Batch", BATCHES), last_loaded_var("sensor")])
+BI_P4_BOARDS = {"bi9_360_inventory_intelligence": enterprise_bi}
 
-BI_P3_BOARDS = {"bi6_cold_chain_excursions": coldchain_bi, "bi7_carrier_otif_freight": carrier_bi,
-                "bi8_batch_traceability": trace_bi}
+# ----------------------------------------------------------------------------- 6. unified DE observability
+FRESHNESS = """
+WITH st AS (SELECT step_name, max(executed_at) AS t FROM audit.etl_step_log WHERE status = 'success' GROUP BY 1),
+gen AS (SELECT source_key, max(generated_at) AS t FROM audit.generation_log GROUP BY 1),
+m AS (
+    SELECT 1 AS o, 'Sales & demand (Phase 1)' AS mart, (SELECT max(sale_date) FROM dwh.fact_sales) AS up_to,
+           (SELECT t FROM st WHERE step_name = '20_load_fact_sales.sql') AS loaded,
+           (SELECT max(t) FROM gen WHERE source_key IN ('05_pharmacy_sales_data', '06_hospital_demand_data')) AS newest_input
+    UNION ALL SELECT 2, 'Inventory & replenishment (Phase 2)', (SELECT max(snapshot_date) FROM dwh.fact_inventory_snapshot),
+           (SELECT t FROM st WHERE step_name = '24_p2_load_fact_inventory.sql'),
+           (SELECT max(t) FROM gen WHERE source_key IN ('02_manufacturing_data', '03_manufacturer_delivery_data', '04_warehouse_data'))
+    UNION ALL SELECT 3, 'Cold chain IoT (Phase 3)', (SELECT max(event_date) FROM dwh.fact_sensor_reading),
+           (SELECT t FROM st WHERE step_name = '25_p3_load_fact_sensor_reading.sql'),
+           (SELECT max(t) FROM gen WHERE source_key = '07_iot_streaming_data')
+    UNION ALL SELECT 4, 'Enterprise constellation (Phase 4)', (SELECT max(as_of_date) FROM dwh.mv_replenishment_actions),
+           (SELECT t FROM st WHERE step_name = '35_p4_refresh_constellation.sql'),
+           (SELECT max(t) FROM st WHERE step_name IN ('20_load_fact_sales.sql', '24_p2_load_fact_inventory.sql',
+                                                      '25_p3_load_fact_sensor_reading.sql')))
+SELECT mart AS "data mart", up_to AS "data up to", loaded AS "last loaded", newest_input AS "newest input",
+       CASE WHEN loaded IS NULL THEN 'not loaded'
+            WHEN newest_input IS NULL OR loaded >= newest_input THEN 'up to date'
+            ELSE 'new data waiting' END AS status
+FROM m ORDER BY o"""
+FRESH_COLORS = [{"matcher": {"id": "byName", "options": "status"}, "properties": [
+    {"id": "custom.cellOptions", "value": {"type": "color-text"}},
+    {"id": "mappings", "value": [{"type": "value", "options": {
+        "up to date": {"color": GOOD, "index": 0, "text": "✔ up to date"},
+        "new data waiting": {"color": CRITICAL, "index": 1, "text": "✖ new data waiting"},
+        "not loaded": {"color": CRITICAL, "index": 2, "text": "✖ not loaded"}}}]}]}]
+PASS_COLORS = [{"matcher": {"id": "byName", "options": "result"}, "properties": [
+    {"id": "custom.cellOptions", "value": {"type": "color-text"}},
+    {"id": "mappings", "value": [{"type": "value", "options": {
+        "pass": {"color": GOOD, "index": 0, "text": "✔ pass"},
+        "fail": {"color": CRITICAL, "index": 1, "text": "✖ fail"}}}]}]}]
+LATEST_DQ = "(SELECT run_id FROM audit.dq_check_log ORDER BY checked_at DESC LIMIT 1)"
+H24 = "> now() - interval '24 hours'"
+
+LAST_LOADED_SQL["platform"] = """
+SELECT COALESCE(to_char(max(executed_at) AT TIME ZONE 'UTC', 'DD Mon YYYY HH24:MI') || ' UTC', 'not yet')
+       || '  ·  stock data up to ' || COALESCE(to_char((SELECT max(snapshot_date) FROM dwh.fact_inventory_snapshot), 'DD Mon YYYY'), '-')
+       || '  ·  sensor data up to ' || COALESCE(to_char((SELECT max(event_date) FROM dwh.fact_sensor_reading), 'DD Mon YYYY'), '-')
+FROM audit.etl_step_log WHERE status = 'success'"""
+REJECT_SOURCE = {"pharmacy_sales": "05 pharmacy sales", "hospital_demand": "06 hospital demand",
+                 "master_data": "01 master data", "manufacturing": "02 manufacturing",
+                 "manufacturer_delivery": "03 manufacturer delivery", "warehouse_inventory": "04 warehouse",
+                 "iot_readings": "07 IoT sensor stream"}
+REJECT_FILE = "CASE r.source_table " + " ".join(
+    f"WHEN 'staging.{t}' THEN (SELECT x._source_file FROM staging.{t} x WHERE x._ingest_id = r.ingest_id)"
+    for t in REJECT_SOURCE) + " END"
+REJECT_LABEL = "CASE r.source_table " + " ".join(
+    f"WHEN 'staging.{t}' THEN '{label}'" for t, label in REJECT_SOURCE.items()) + " ELSE r.source_table END"
+
+observability = dashboard("pharma-unified-observability", "6 · Unified DE Observability (all pipelines)", [
+    last_loaded_line("6 · Unified DE Observability", "Are all pipelines running on time, and is the data in every "
+                     "mart up to date and correct?"),
+    row("Platform health (last 24 hours)", 4),
+    stat("DAG runs succeeded", "Successful DAG runs / finished DAG runs in the last 24 hours (all DAGs 01-05, "
+         "audit.pipeline_run_log)", 0, 5, f"""
+SELECT round(100.0 * count(*) FILTER (WHERE state = 'success') / NULLIF(count(*), 0), 1) AS "runs succeeded"
+FROM audit.pipeline_run_log WHERE finished_at {H24}""", unit="percent", decimals=1, w=5,
+         thresholds=[{"color": CRITICAL, "value": None}, {"color": YELLOW, "value": 95}, {"color": GOOD, "value": 99.9}]),
+    stat("Runs within SLA", "DAG runs that finished successfully within their SLA time (config.SLA_SECONDS) / "
+         "finished runs, last 24 hours", 5, 5, f"""
+SELECT round(100.0 * count(*) FILTER (WHERE sla_met) / NULLIF(count(*) FILTER (WHERE sla_met IS NOT NULL), 0), 1)
+       AS "within SLA" FROM audit.pipeline_run_log WHERE finished_at {H24}""", unit="percent", decimals=1, w=5,
+         thresholds=[{"color": CRITICAL, "value": None}, {"color": YELLOW, "value": 90}, {"color": GOOD, "value": 99}]),
+    stat("Task retries", "Task retries in the last 24 hours (retry policy at work; audit.task_event_log)", 10, 5, f"""
+SELECT count(*) AS retries FROM audit.task_event_log WHERE event = 'retry' AND logged_at {H24}""", w=5,
+         thresholds=[{"color": GOOD, "value": None}, {"color": YELLOW, "value": 1}]),
+    stat("Rows rejected", "Rows that failed validation in the last 24 hours (audit.rejected_rows); every row is listed in the details table at the bottom", 15, 5, f"""
+SELECT count(*) AS rejected FROM audit.rejected_rows WHERE rejected_at {H24}""", w=5, color=PLUM),
+    stat("Query error rate", "Failed queries / executed queries in the last 24 hours", 20, 5, f"""
+SELECT round(100.0 * count(*) FILTER (WHERE status <> 'success') / NULLIF(count(*), 0), 2) AS "error rate"
+FROM audit.query_log WHERE started_at {H24}""", unit="percent", decimals=2, w=4,
+         thresholds=[{"color": GOOD, "value": None}, {"color": CRITICAL, "value": 0.01}]),
+    row("Data marts: freshness and cross-mart quality", 9),
+    table("Freshness by data mart", "Newest business date in each mart, when it was last loaded and when its newest input "
+          "arrived (generated file, or for the constellation the newest mart load). Up to date = everything that "
+          "arrived has been loaded", 0, 10, 12, 7, FRESHNESS, overrides=FRESH_COLORS),
+    table("Latest cross-mart quality checks", "Run by the master DAG 05 after every constellation refresh: summary "
+          "tables reconcile with the facts, conformed dimensions, marts in sync (audit.dq_check_log)", 12, 10, 12, 7, f"""
+SELECT check_name AS "check", severity, CASE WHEN passed THEN 'pass' ELSE 'fail' END AS result, detail,
+       checked_at AS "checked"
+FROM audit.dq_check_log WHERE run_id = {LATEST_DQ} ORDER BY passed, severity, id""", overrides=PASS_COLORS),
+    row("Airflow pipelines: runs and SLA", 17),
+    table("DAG runs per pipeline (last 24 hours)", "One row per DAG: runs, success rate, median duration against its "
+          "SLA, and the last run", 0, 18, 14, 8, f"""
+SELECT dag_id AS dag, count(*) AS runs,
+       round(100.0 * count(*) FILTER (WHERE state = 'success') / count(*), 1) AS "success %",
+       round(percentile_cont(0.5) WITHIN GROUP (ORDER BY duration_s)::numeric, 1) AS "median s",
+       max(sla_target_s) AS "SLA s",
+       round(100.0 * count(*) FILTER (WHERE sla_met) / NULLIF(count(*) FILTER (WHERE sla_met IS NOT NULL), 0), 1)
+           AS "within SLA %",
+       max(finished_at) AS "last run",
+       (array_agg(state ORDER BY finished_at DESC))[1] AS "last state"
+FROM audit.pipeline_run_log WHERE finished_at {H24} GROUP BY 1 ORDER BY 1""", overrides=status_colors("last state")),
+    table("SLA misses", "Tasks that missed their SLA (Airflow's SLA checker, scheduled runs; audit.sla_miss_log) "
+          "and DAG runs over their SLA time", 14, 18, 10, 8, """
+SELECT logged_at AS "time", dag_id AS dag, task_id AS "task / run", 'task SLA missed' AS what FROM audit.sla_miss_log
+UNION ALL
+SELECT finished_at, dag_id, run_id, 'run took ' || round(duration_s) || ' s (SLA ' || sla_target_s || ' s)'
+FROM audit.pipeline_run_log WHERE sla_met = false
+ORDER BY 1 DESC LIMIT 100"""),
+    row("Ingestion and queries", 26),
+    timeseries("Stream throughput (events/s)", "Events per second for every IoT micro-batch (limited to 5,000/s on purpose). A steady line = the "
+               "stream keeps up; a run of low points = loading is slowing down", 0, 27, 8, 8, """
+SELECT window_end AS time, events_per_sec AS "events/s" FROM audit.stream_metrics
+WHERE $__timeFilter(window_end) ORDER BY 1""", unit="short"),
+    bar("Query time: raw multi-fact join vs summary table (ms)", "Average benchmark time per widget: the raw join "
+        "over the facts against the summary table that the dashboards read", 8, 27, 8, 8, """
+SELECT widget_name AS widget,
+       round(avg(duration_ms) FILTER (WHERE variant = 'raw_star_join'), 1) AS "raw join",
+       round(avg(duration_ms) FILTER (WHERE variant = 'materialized_view'), 1) AS "summary table"
+FROM audit.query_log WHERE status = 'success' AND variant IN ('raw_star_join', 'materialized_view')
+GROUP BY 1 ORDER BY 2 DESC NULLS LAST""", "widget", unit="ms", colors={"raw join": ORANGE, "summary table": BLUE}),
+    table("Rejected rows by reason", "Rows that failed a business rule, by table and reason (all time). Every single row is in "
+          "the details table at the bottom", 16, 27, 8, 8, """
+SELECT source_table AS "table", reject_reason AS reason, count(*) AS rows FROM audit.rejected_rows
+GROUP BY 1, 2 ORDER BY 3 DESC LIMIT 30"""),
+    collapsed_row("Details: every rejected row, to fix at the source (click to open)", 35, [
+        table("Rejected rows to fix at the source", "One line per rejected row, newest first: when it was rejected, "
+              "the source file it came from, the source system, its record id, why it was rejected and the row as it "
+              "arrived, so the owner of that source can find and correct it", 0, 36, 24, 12, f"""
+SELECT r.rejected_at AS "rejected (UTC)",
+       COALESCE({REJECT_FILE}, r.raw_row->>'_source_file', '(not recorded)') AS "source file",
+       {REJECT_LABEL} AS source,
+       COALESCE(NULLIF(r.record_id, ''), '(empty)') AS "record id",
+       r.reject_reason AS reason,
+       left(r.raw_row::text, 300) AS "row as received"
+FROM audit.rejected_rows r
+ORDER BY r.rejected_at DESC, r.id DESC LIMIT 1000"""),
+    ]),
+], time_from="now-24h", tags=["observability", "phase4"], refresh="30s",
+   variables=[last_loaded_var("platform")])
+_next_id = max(p["id"] for p in observability["panels"]) + 1      # panels inside the collapsed row need ids too
+for _p in observability["panels"]:
+    for _q in _p.get("panels", []):
+        _q["id"] = _next_id
+        _next_id += 1
 
 PROVIDER = """apiVersion: 1
 providers:
@@ -1754,11 +1755,19 @@ providers:
     updateIntervalSeconds: 30
     options:
       path: /etc/grafana/provisioning/dashboards/bi_phase3
+  - name: pharma-phase4-bi
+    folder: "Pharma BI - Phase 4 Enterprise"
+    type: file
+    disableDeletion: false
+    allowUiUpdates: true
+    updateIntervalSeconds: 30
+    options:
+      path: /etc/grafana/provisioning/dashboards/bi_phase4
 """
 
 if __name__ == "__main__":
     boards = {"1_batch_ingestion": batch, "2_stream_ingestion": stream, "3_storage": storage,
-              "4_transformation": transform, "5_query_layer": query}
+              "4_transformation": transform, "5_query_layer": query, "6_unified_observability": observability}
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     for old in OUT_DIR.glob("*.json"):          # removed / renamed dashboards disappear from Grafana
         old.unlink()
@@ -1780,5 +1789,10 @@ if __name__ == "__main__":
         old.unlink()
     for name, board in BI_P3_BOARDS.items():
         (BI3_DIR / f"{name}.json").write_text(json.dumps(board, indent=2, ensure_ascii=False), encoding="utf-8")
+    BI4_DIR.mkdir(parents=True, exist_ok=True)
+    for old in BI4_DIR.glob("*.json"):
+        old.unlink()
+    for name, board in BI_P4_BOARDS.items():
+        (BI4_DIR / f"{name}.json").write_text(json.dumps(board, indent=2, ensure_ascii=False), encoding="utf-8")
     print(f"wrote {len(boards)} DE dashboards, {len(BI_BOARDS)} Phase 1 BI, {len(BI_P2_BOARDS)} Phase 2 BI "
-          f"and {len(BI_P3_BOARDS)} Phase 3 BI dashboards")
+          f"{len(BI_P3_BOARDS)} Phase 3 BI and {len(BI_P4_BOARDS)} Phase 4 BI dashboards")

@@ -4,12 +4,17 @@ The sensor file has two kinds of loggers:
   * 24 WAREHOUSE loggers, one per storage zone (6 warehouses x 2 ambient + 2 cold zones),
     one reading every 3 hours;
   * one GPS logger per SHIPMENT (device IOT-TRN-nnnnnnn; a new shipment gets the next free number),
-    one reading every hour
-    from the dispatch date for the shipment's transit hours, moving from the plant to the warehouse.
+    one reading every 30 or 60 minutes (it differs per logger: about 85% of the historical truck loggers read
+    every 30 minutes), from the dispatch date for the shipment's transit hours, moving from the plant to the
+    warehouse. A shipment that already has readings keeps its logger's interval; a new shipment copies the
+    interval of a random historical shipment with the same transport mode and cold-chain flag.
 
 Every tick of DAG 04 moves a SENSOR CLOCK forward by STREAM_SIM["hours_per_tick"] hours (starting
-after the newest reading in the file, never past the real current time) and creates the readings
-of that window:
+after the newest reading in the file) and creates the readings of that window. The clock never runs past
+the END OF THE BATCH DATA (the last day in the warehouse file 04, i.e. the newest month made by DAG 01 / 06),
+nor past the real current time: sensors only report on days on which the warehouses and trucks exist in
+the data. When the clock has reached that day, a tick creates nothing and waits for the next batch month.
+Readings created in a window:
   * warehouse loggers: every 3-hour reading in the window;
   * shipment loggers: every hourly reading in the window for shipments on the road (taken from the
     delivery file 03, so new shipments made by DAG 01 automatically get their own logger);
@@ -34,6 +39,7 @@ import pandas as pd
 from config import SOURCE_DIR, STREAM_SIM
 
 DLV = "03_manufacturer_delivery_data"
+WH = "04_warehouse_data"
 FMT = "%Y-%m-%dT%H:%M:%SZ"
 
 
@@ -60,6 +66,17 @@ def _values(pool: pd.DataFrame, n: int, rng) -> pd.DataFrame:
     return pool[cols].iloc[rng.integers(0, len(pool), n)].reset_index(drop=True)
 
 
+def batch_end() -> pd.Timestamp | None:
+    """Last moment of the newest day in the warehouse file (end of the batch data), UTC."""
+    path = SOURCE_DIR / f"{WH}.csv"
+    if not path.exists():
+        return None
+    days = pd.to_datetime(pd.read_csv(path, usecols=["SnapshotDate"], dtype=str).SnapshotDate,
+                          errors="coerce", utc=True)
+    last = days.max()
+    return None if pd.isna(last) else last.normalize() + pd.Timedelta(days=1) - pd.Timedelta(seconds=1)
+
+
 def simulate_stream(df: pd.DataFrame, rng, scale: float = 1.0):
     df = df.copy()
     df["_ts"] = pd.to_datetime(df.EventTimestampUTC, errors="coerce", format=FMT, utc=True)
@@ -68,7 +85,13 @@ def simulate_stream(df: pd.DataFrame, rng, scale: float = 1.0):
     hours = max(1, int(round(STREAM_SIM["hours_per_tick"] * scale)))
     clock = df._ts.max()
     now = pd.Timestamp(datetime.now(timezone.utc)).floor("h")
-    end = min(clock + pd.Timedelta(hours=hours), now)
+    cap = batch_end()                                             # sensors may not run ahead of the batch data
+    end = min(clock + pd.Timedelta(hours=hours), now, cap if cap is not None else now)
+    if end <= clock:
+        return df.iloc[0:0].drop(columns=["_ts", "_seq"]), {
+            "method": f"streaming simulation: sensor clock {clock:%Y-%m-%d %H:%M} already at the end of the batch data "
+                      f"({cap:%Y-%m-%d}) - waiting for the next batch month",
+            "date_col": "EventTimestampUTC", "target_period": clock.strftime("%Y-%m-%d %H:%M")}
     out = []
 
     # ---------------------------------------------------------- warehouse loggers (every 3 h)
@@ -105,11 +128,23 @@ def simulate_stream(df: pd.DataFrame, rng, scale: float = 1.0):
     ppos = first.groupby("OriginPlantID")[["Latitude", "Longitude"]].agg(lambda s: _num(s).median())
     pools = {cold: tr[(tr.StorageMinTempC == ("2" if cold else "15"))] for cold in (True, False)}
     devices = tr.groupby("ShipmentID").DeviceID.first()              # a shipment keeps its logger
+    # reading interval of every historical truck logger = most common gap between its readings (30 or 60 min)
+    gaps = (tr.sort_values("_ts").groupby("DeviceID")._ts.diff().dt.total_seconds() / 60).round()
+    dev_iv = gaps[gaps > 0].groupby(tr.sort_values("_ts").DeviceID).agg(lambda g: int(g.mode().iloc[0]))
+    ship_iv = devices.map(dev_iv).dropna().astype(int)
+    kind = ships.set_index("ShipmentID")[["TransportMode", "ColdChainRequiredFlag"]]
+    hist = kind.join(ship_iv.rename("iv"), how="inner")
+    iv_pool = {k: g.iv.to_numpy() for k, g in hist.groupby(["TransportMode", "ColdChainRequiredFlag"])}
+    iv_all = hist.iv.to_numpy() if len(hist) else np.array([60])
     next_dev = int(tr.DeviceID.str.extract(r"(\d+)$")[0].astype(float).max() or 0) + 1 if len(tr) else 1
     for _, s in ships.iterrows():
         if template is None or s.DestinationWarehouseID not in wpos.index or s.OriginPlantID not in ppos.index:
             continue
-        times = pd.date_range(s.start, s.start + pd.Timedelta(hours=s.hrs), freq="1h")
+        if s.ShipmentID in ship_iv.index:                            # trip already streaming: same interval
+            iv = int(ship_iv[s.ShipmentID])
+        else:                                                       # new trip: like a similar past trip
+            iv = int(rng.choice(iv_pool.get((s.TransportMode, s.ColdChainRequiredFlag), iv_all)))
+        times = pd.date_range(s.start, s.start + pd.Timedelta(hours=s.hrs), freq=f"{iv}min")
         done = have.get(s.ShipmentID)
         times = times[(times <= end) & ((times > done) if done is not None else True)]
         if not len(times):
@@ -134,7 +169,7 @@ def simulate_stream(df: pd.DataFrame, rng, scale: float = 1.0):
         rec["StorageMinTempC"], rec["StorageMaxTempC"], rec["MaxHumidityPct"] = ("2", "8", "75") if cold else ("15", "25", "65")
         rec["EventTimestampUTC"] = times.strftime(FMT)
         rec["EventSequenceNumber"] = (prev + np.arange(1, len(times) + 1)).astype(int).astype(str)
-        rec["BatteryLevelPct"] = (100 - np.arange(len(times)) * 0.03).round(1).astype(str)
+        rec["BatteryLevelPct"] = (100 - np.arange(len(times)) * 0.03 * iv / 60).round(1).astype(str)
         if late.any():                                              # read out at the warehouse afterwards
             lat = np.asarray((end - times).total_seconds()).astype(int) + rng.integers(600, 3600, len(times))
             rec.loc[late, "DataLatencySeconds"] = lat[late].astype(str)
@@ -143,7 +178,8 @@ def simulate_stream(df: pd.DataFrame, rng, scale: float = 1.0):
 
     if not out:
         return df.iloc[0:0].drop(columns=["_ts", "_seq"]), {
-            "method": "streaming simulation: sensor clock already at the current time, no new readings",
+            "method": (f"streaming simulation: no new readings - sensor clock {clock:%Y-%m-%d %H:%M} is at the end of "
+                       f"the batch data ({end:%Y-%m-%d}); waiting for the next batch month"),
             "date_col": "EventTimestampUTC", "target_period": clock.strftime("%Y-%m-%d %H:%M")}
     new = pd.concat(out, ignore_index=True)
     new = _flags(new)

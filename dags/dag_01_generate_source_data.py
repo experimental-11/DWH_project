@@ -13,8 +13,9 @@ from airflow import DAG
 from airflow.operators.python import PythonOperator
 
 from config import BATCH_SOURCES
+from observability import DAG_CALLBACKS, TASK_CALLBACKS
 
-default_args = {"owner": "dwh-team", "retries": 1}
+default_args = {"owner": "dwh-team", "retries": 1, **TASK_CALLBACKS}
 
 
 def _generate(source_key, **context):
@@ -53,6 +54,7 @@ with DAG(
     params={"scale": 1.0},
     default_args=default_args,
     tags=["phase1", "generator"],
+    **DAG_CALLBACKS,
 ) as dag:
     log_stats = PythonOperator(task_id="log_generation_stats", python_callable=_log_stats)
 
